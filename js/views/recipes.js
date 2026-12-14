@@ -35,6 +35,7 @@ export default {
         .sort((a, b) => a.st.missing - b.st.missing || a.r.name.localeCompare(b.r.name, 'pt'));
       return h('div', { class: 'stack' },
         h('div', { class: 'searchbar' }, icon('search', 18), h('input', { type: 'search', placeholder: 'Procurar receita ou ingrediente', value: q, oninput: (e) => { q = e.target.value; const pos = e.target.selectionStart; draw(); const i = body.querySelector('input[type=search]'); i.focus(); i.setSelectionRange(pos, pos); } })),
+        recipes.length > 1 && !q && h('button', { class: 'btn soft block', onclick: () => specialMeal() }, '🎉 Refeição especial — várias receitas para convidados'),
         first.length > 0 && !q && h('div', { class: 'stack' },
           h('div', { class: 'section-title' }, icon('leaf', 18), ' Usar primeiro'),
           h('div', { class: 'hscroll' }, first.slice(0, 6).map(({ recipe, uses }) => h('div', { class: 'mini-card', onclick: () => openRecipe(recipe.id) },
@@ -120,7 +121,7 @@ const source = (r) => (r.instructions || '').match(/Fonte: (https?:\/\/\S+)\s*$/
 
 function emojiFor(r) {
   const t = normalize(r.name + ' ' + (r.tags || []).join(' '));
-  const map = [['bolo|sobremesa|doce', '🍰'], ['sopa|caldo', '🍲'], ['peixe|bacalhau|atum|salmao|pescada', '🐟'], ['frango|peru', '🍗'], ['carne|bife|porco|vaca', '🥩'], ['massa|esparguete|lasanha', '🍝'], ['arroz|risotto', '🍚'], ['salada|vegetariano|legumes', '🥗'], ['ovo|omelete', '🍳'], ['pizza', '🍕']];
+  const map = [['massa|esparguete|lasanha|bolonhesa', '🍝'], ['\\bbolos?\\b|sobremesa|\\bdoces?\\b', '🍰'], ['sopa|caldo', '🍲'], ['peixe|bacalhau|atum|salmao|pescada', '🐟'], ['frango|peru', '🍗'], ['carne|bife|porco|vaca', '🥩'], ['massa|esparguete|lasanha', '🍝'], ['arroz|risotto', '🍚'], ['salada|vegetariano|legumes', '🥗'], ['ovo|omelete', '🍳'], ['pizza', '🍕']];
   for (const [re, e] of map) if (new RegExp(re).test(t)) return e;
   return '🍽️';
 }
@@ -344,4 +345,39 @@ function pasteRecipe(done, fromUrl) {
 export function firstUrl(text) {
   const m = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
   return m ? m[0].replace(/[).,;!?]+$/, '') : null;
+}
+
+/** Jantar de anos, almoço de domingo com a família…: várias receitas no mesmo dia, para N pessoas. */
+function specialMeal() {
+  const recipes = store.all('recipes').sort((a, b) => a.name.localeCompare(b.name, 'pt'));
+  const chosen = new Set();
+  let people = 8;
+  const sat = (() => { const t = todayISO(); const dow = new Date(t + 'T00:00:00').getDay(); return addDays(t, ((6 - dow + 7) % 7) || 7); })();
+  sheet('Refeição especial', (close) => {
+    const day = h('input', { type: 'date', value: sat, min: todayISO() });
+    const meal = h('select', {}, MEALS.map((m) => h('option', { value: m.id, selected: m.id === 'jantar' }, m.label)));
+    const pBox = h('div');
+    const drawP = () => pBox.replaceChildren(stepper(people, (v) => { people = Math.max(1, v); drawP(); }, { min: 1, label: 'pessoas' }));
+    drawP();
+    const count = h('span', {}, '0');
+    const list = h('div', { class: 'card list' }, recipes.map((r) => h('label', { class: 'pick' },
+      h('input', { type: 'checkbox', onchange: (e) => { if (e.target.checked) chosen.add(r.id); else chosen.delete(r.id); count.textContent = chosen.size; } }),
+      h('span', { class: 'grow' }, r.name), h('span', { class: 'muted small' }, emojiFor(r)))));
+    return h('div', { class: 'stack' },
+      h('p', { class: 'muted small' }, 'Escolhe as receitas (entrada, prato, sobremesa…). As quantidades são ajustadas ao número de pessoas e o que faltar vai para a lista de compras.'),
+      h('div', { class: 'grid2' }, field('Dia', day), field('Refeição', meal)),
+      field('Para quantas pessoas', pBox),
+      list,
+      h('button', {
+        class: 'btn primary block', onclick: () => {
+          if (!chosen.size) return toast('Escolhe pelo menos uma receita', { type: 'error' });
+          const rows = [...chosen].map((id) => ({ day: day.value || sat, meal: meal.value, recipe_id: id, servings: people, cooked: false }));
+          const added = store.insertMany('meal_plan', rows);
+          close();
+          const far = day.value > addDays(todayISO(), 6);
+          toast(far ? `${added.length} receitas no plano. O que falta entra na lista na semana da refeição.` : `${added.length} receitas no plano — o que falta já está na lista`,
+            { action: 'Anular', ms: 7000, onAction: () => added.forEach((e) => store.remove('meal_plan', e.id)) });
+        },
+      }, icon('calendar', 18), 'Adicionar ', count, ' receita(s) ao plano'));
+  });
 }

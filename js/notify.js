@@ -14,6 +14,11 @@ export async function enableNotifications() {
   return true;
 }
 
+/** Notificação imediata, se a pessoa as ativou. */
+export function notifyNow(title, body, tag) {
+  if (prefs.get('notify', false) && 'Notification' in window && Notification.permission === 'granted') show(title, body, tag);
+}
+
 async function show(title, body, tag) {
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
@@ -47,10 +52,20 @@ export function check(force = false) {
   }
   if (low.length && !force) show('Adicionado à lista de compras', low.map((p) => p.name).join(', ') + ' chegou ao mínimo', 'min');
   prefs.set('notified', sent);
+  weekly();
 }
 
 let timer = 0;
 export function startNotifications() {
   store.on(() => { clearTimeout(timer); timer = setTimeout(() => check(), 1500); });
   check();
+}
+
+/** Uma vez por semana (a partir de segunda-feira): resumo da semana anterior. */
+async function weekly() {
+  const { weekId, summary, summaryLines } = await import('./views/summary.js');
+  const id = weekId();
+  if (prefs.get('summary.notified', '') === id || !store.all('events').length) return;
+  prefs.set('summary.notified', id);
+  show('A tua semana na despensa', summaryLines(summary()).slice(0, 4).join('\n'), 'weekly');
 }

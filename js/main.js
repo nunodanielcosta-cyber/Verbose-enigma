@@ -8,6 +8,7 @@ import { openScanner } from './scanner.js';
 import { listen, voiceSupported } from './voice.js';
 import { currentList } from './views/shopping.js';
 import { openRecipeForm, firstUrl } from './views/recipes.js';
+import { autoPrices } from './views/prices.js';
 import home from './views/home.js';
 import stock from './views/stock.js';
 import shopping from './views/shopping.js';
@@ -50,6 +51,7 @@ async function start() {
     if (tables) { current?.ctrl.update?.(); updateBadge(); }
   });
   startNotifications();
+  setTimeout(() => autoPrices(currentList()), 5000);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 

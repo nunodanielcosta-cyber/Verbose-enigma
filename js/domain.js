@@ -606,3 +606,65 @@ export function linkIngredient(name, products) {
   }
   return best?.product || bestMatch(name, products, 0.75)?.product || null;
 }
+
+// ---------- Descidas de preço ----------
+/**
+ * Compara os preços novos ("same", manual ou talão) com o último preço conhecido do mesmo produto na mesma loja.
+ * Devolve as descidas de pelo menos `minPct` (5 %) — para avisar de promoções nos produtos da lista.
+ */
+export function priceDrops(oldPrices, newRows, { minPct = 0.05 } = {}) {
+  const last = new Map();
+  for (const x of oldPrices) {
+    if (x.kind === 'cheapest' || !x.product_id) continue;
+    const k = x.product_id + '|' + x.store;
+    if (!last.has(k) || (x.fetched_at || '') > (last.get(k).fetched_at || '')) last.set(k, x);
+  }
+  const out = [];
+  for (const n of newRows) {
+    if (n.kind === 'cheapest' || !n.product_id) continue;
+    const prev = last.get(n.product_id + '|' + n.store);
+    if (prev && n.price > 0 && n.price <= prev.price * (1 - minPct)) out.push({ product_id: n.product_id, name: n.item_name || n.name, store: n.store, price: n.price, before: prev.price });
+  }
+  return out.sort((a, b) => (b.before - b.price) / b.before - (a.before - a.price) / a.before);
+}
+
+// ---------- Resumo da semana ----------
+/** Os últimos 7 dias: gasto, compras, desperdício (com valor estimado), mais consumidos e o que vem aí. */
+export function weeklySummary({ events, products, prices = [], now = new Date(), warnDays = 5 }) {
+  const since = new Date(now.getTime() - 7 * 86400e3).toISOString();
+  const prevSince = new Date(now.getTime() - 14 * 86400e3).toISOString();
+  const week = events.filter((e) => e.at >= since);
+  const spentOf = (list) => list.filter((e) => e.type === 'buy').reduce((s, e) => s + (Number(e.price) || 0), 0);
+  const lastPrice = new Map();
+  for (const x of prices) {
+    if (!x.product_id || x.kind === 'cheapest') continue;
+    if (!lastPrice.has(x.product_id) || (x.fetched_at || '') > (lastPrice.get(x.product_id).fetched_at || '')) lastPrice.set(x.product_id, x);
+  }
+  const byId = new Map(products.map((p) => [p.id, p]));
+  let wastedValue = 0;
+  const wasted = [];
+  for (const e of week.filter((x) => x.type === 'waste')) {
+    wasted.push(e.product_name);
+    const p = byId.get(e.product_id);
+    const pr = lastPrice.get(e.product_id);
+    if (p && pr) wastedValue += (Math.abs(Number(e.delta) || 0) / Math.max(1, Number(p.package_size && p.unit === p.package_unit ? p.package_size : 1))) * pr.price;
+  }
+  const used = new Map();
+  for (const e of week) if (['consume', 'cook'].includes(e.type) && e.product_name) used.set(e.product_name, (used.get(e.product_name) || 0) + 1);
+  const today = toISO(now);
+  const expiringSoon = products.filter((p) => {
+    const st = expiryStatus(p, warnDays);
+    return st && st.level !== 'ok' && effectiveExpiry(p) >= today;
+  }).length;
+  return {
+    spent: +spentOf(week).toFixed(2),
+    spentBefore: +spentOf(events.filter((e) => e.at >= prevSince && e.at < since)).toFixed(2),
+    buys: week.filter((e) => e.type === 'buy').length,
+    cooked: new Set(week.filter((e) => e.type === 'cook').map((e) => e.at.slice(0, 10) + (e.recipe_name || ''))).size,
+    wasted, wastedValue: +wastedValue.toFixed(2),
+    topUsed: [...used].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n]) => n),
+    expiringSoon,
+    low: products.filter((p) => isTracked(p) && p.qty <= p.min).length,
+    people: [...new Set(week.map((e) => e.user_name).filter(Boolean))],
+  };
+}

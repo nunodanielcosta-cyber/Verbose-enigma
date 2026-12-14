@@ -1,8 +1,8 @@
 // Leitor de códigos de barras com a câmara.
 // Usa o BarcodeDetector do browser quando existe (Android/Chrome); senão carrega um equivalente (zxing, WebAssembly).
-import { h, icon, sheet, toast, prefs } from './ui.js';
+import { h, icon, sheet, toast, prefs, stepper, fmtDate, fmtQty } from './ui.js';
 import { store } from './store.js';
-import { parseGS1, groupOf } from './domain.js';
+import { parseGS1, groupOf, addDays, todayISO } from './domain.js';
 import { openProductForm, askQtyExpiry, restock, thumb } from './views/product.js';
 import { openFresh } from './views/fresh.js';
 
@@ -97,6 +97,7 @@ export function openScanner({ mode: initialMode } = {}) {
   const video = h('video', { class: 'scan-video', muted: true, playsinline: true });
   const status = h('div', { class: 'scan-status' }, 'A ligar a câmara…');
   const recent = h('div', { class: 'scan-recent' });
+  const panel = h('div', { class: 'scan-panel', hidden: true });
   const manual = h('input', { inputmode: 'numeric', placeholder: 'Ou escreve o código', 'aria-label': 'Código de barras' });
 
   const s = sheet('Ler código', (close) => {
@@ -111,6 +112,7 @@ export function openScanner({ mode: initialMode } = {}) {
     return h('div', { class: 'stack' },
       seg,
       h('div', { class: 'scan-box' }, video, h('div', { class: 'scan-frame' }), status),
+      panel,
       h('label', { class: 'switch' },
         h('input', { type: 'checkbox', checked: continuous, onchange: (e) => { continuous = e.target.checked; prefs.set('scanContinuous', continuous); } }),
         h('span', {}, 'Modo contínuo (ler vários seguidos)')),
@@ -168,12 +170,14 @@ export function openScanner({ mode: initialMode } = {}) {
         let qty = 1;
         let expiry = gs1?.expiry || null;
         if (!continuous || !expiry) {
-          const ans = await askQtyExpiry(p, { qty, expiry });
+          // Painel por baixo da câmara: a mesma câmara lê a data de validade, sem abrir outro ecrã.
+          const ans = await quickStow(p, expiry);
           if (!ans) return;
           ({ qty, expiry } = ans);
         }
         restock(p, qty, expiry);
-        note(p, `+${qty} ${p.unit}`);
+        note(p, `+${fmtQty(qty)} ${p.unit}${expiry ? ' · val. ' + fmtDate(expiry) : ''}`);
+        toast(`✓ ${p.name} arrumado`);
       } else {
         status.textContent = 'Produto novo — a procurar informação…';
         const info = await lookupBarcode(code);
@@ -185,7 +189,50 @@ export function openScanner({ mode: initialMode } = {}) {
     } finally {
       busy = false;
     }
-    if (!continuous && mode === 'add') s.close();
+    if (!continuous && mode === 'add' && !keepOpen) s.close();
+    keepOpen = false;
+  }
+
+  let keepOpen = false;
+  /** Quantidade e validade dentro do leitor; tenta ler a data da embalagem sozinho durante uns segundos. */
+  function quickStow(p, gs1Expiry) {
+    return new Promise((resolve) => {
+      let q = 1;
+      let exp = gs1Expiry || (p.shelf_days ? addDays(todayISO(), p.shelf_days) : null);
+      let reading = !exp; // só procura a data se ainda não a sabemos
+      const date = h('input', { type: 'date', value: exp || '', onchange: (e) => { exp = e.target.value || null; reading = false; ocrState.textContent = ''; } });
+      const ocrState = h('div', { class: 'small muted' });
+      const qBox = h('div');
+      const drawQ = () => qBox.replaceChildren(stepper(q, (v) => { q = Math.max(1, v); drawQ(); }, { label: p.unit }));
+      drawQ();
+      const set = (d, how) => { exp = d; date.value = d || ''; reading = false; ocrState.textContent = how; };
+      const done = (val) => { reading = false; panel.hidden = true; panel.replaceChildren(); status.hidden = false; keepOpen = !!val; resolve(val); };
+      panel.replaceChildren(
+        h('div', { class: 'row' }, thumb(p, 44), h('div', { class: 'grow' }, h('div', { class: 'strong' }, p.name), h('div', { class: 'muted small' }, `Em casa: ${fmtQty(p.qty)} ${p.unit}`)), qBox),
+        h('div', { class: 'row' }, date, h('button', { type: 'button', class: 'pill', onclick: () => set(null, 'Sem validade') }, 'Sem')),
+        h('div', { class: 'quick' }, [['+1 sem', 7], ['+1 mês', 30], ['+3 meses', 91], ['+6 meses', 182], ['+1 ano', 365]].map(([l, d]) => h('button', { type: 'button', class: 'pill', onclick: () => set(addDays(todayISO(), d), '') }, l))),
+        ocrState,
+        h('div', { class: 'row-end' },
+          h('button', { type: 'button', class: 'btn ghost', onclick: () => done(null) }, 'Cancelar'),
+          h('button', { type: 'button', class: 'btn primary', onclick: () => done({ qty: q, expiry: exp }) }, icon('check', 18), 'Arrumar')));
+      panel.hidden = false;
+      status.hidden = true;
+      if (!reading) { ocrState.textContent = exp ? (gs1Expiry ? '✓ Validade lida do código' : '✓ Validade automática') : ''; return; }
+      // Lê a data com a mesma câmara: tenta durante ~20 s, enquanto a pessoa vira a embalagem.
+      ocrState.replaceChildren(h('span', { class: 'spinner sm' }), ' Vira a embalagem para a data de validade…');
+      (async () => {
+        const { dateFromVideo } = await import('./ocr.js');
+        const until = Date.now() + 20000;
+        while (reading && !closed && Date.now() < until) {
+          try {
+            const d = await dateFromVideo(video);
+            if (d && reading) { set(d, '✓ Validade lida da embalagem — confirma'); navigator.vibrate?.(40); return; }
+          } catch { /* continua */ }
+          await new Promise((ok) => setTimeout(ok, 600));
+        }
+        if (reading) { reading = false; ocrState.textContent = 'Não encontrei a data — escolhe acima ou deixa sem.'; }
+      })();
+    });
   }
 
   function note(p, text) {

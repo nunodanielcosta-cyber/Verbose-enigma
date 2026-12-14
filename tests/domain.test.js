@@ -211,3 +211,41 @@ test('linkIngredient liga descrições ao produto base', () => {
   assert.equal(linkIngredient('Sumo de limão', ps)?.id, 6);
   assert.equal(linkIngredient('Pickles', ps), null);
 });
+
+import { priceDrops, weeklySummary } from '../js/domain.js';
+test('priceDrops: só descidas de 5 % ou mais em relação ao último preço da mesma loja', () => {
+  const old = [
+    { product_id: 'a', store: 'continente', kind: 'same', price: 2.0, fetched_at: '2026-12-01' },
+    { product_id: 'a', store: 'continente', kind: 'same', price: 1.5, fetched_at: '2026-11-01' },
+    { product_id: 'b', store: 'auchan', kind: 'same', price: 1.0, fetched_at: '2026-12-01' },
+  ];
+  const drops = priceDrops(old, [
+    { product_id: 'a', store: 'continente', kind: 'same', price: 1.6, item_name: 'Azeite' },
+    { product_id: 'b', store: 'auchan', kind: 'same', price: 0.98 },
+    { product_id: 'c', store: 'auchan', kind: 'same', price: 0.5 },
+    { product_id: 'a', store: 'continente', kind: 'cheapest', price: 0.5 },
+  ]);
+  assert.deepEqual(drops, [{ product_id: 'a', name: 'Azeite', store: 'continente', price: 1.6, before: 2 }]);
+});
+
+test('weeklySummary', () => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const ev = (type, at, extra = {}) => ({ type, at, user_name: 'Rita', ...extra });
+  const s = weeklySummary({
+    now,
+    products: [{ id: 'l', name: 'Leite', qty: 0, min: 2, max: 6, unit: 'L' }],
+    prices: [{ product_id: 'l', store: 'continente', kind: 'same', price: 0.8, fetched_at: '2026-12-01' }],
+    events: [
+      ev('buy', '2026-12-10T10:00:00Z', { price: 30 }), ev('buy', '2026-12-02T10:00:00Z', { price: 50 }),
+      ev('waste', '2026-12-12T10:00:00Z', { product_id: 'l', product_name: 'Leite', delta: -2 }),
+      ev('consume', '2026-12-11T10:00:00Z', { product_name: 'Pão' }), ev('consume', '2026-12-12T10:00:00Z', { product_name: 'Pão' }),
+    ],
+  });
+  assert.equal(s.spent, 30);
+  assert.equal(s.spentBefore, 50);
+  assert.deepEqual(s.wasted, ['Leite']);
+  assert.equal(s.wastedValue, 1.6);
+  assert.deepEqual(s.topUsed, ['Pão', 'Leite'].slice(0, 1));
+  assert.equal(s.low, 1);
+  assert.deepEqual(s.people, ['Rita']);
+});

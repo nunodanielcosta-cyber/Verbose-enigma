@@ -5,6 +5,7 @@ import { groupOf, STORES } from '../domain.js';
 import { receiptFlow } from './receipt.js';
 import { enableNotifications } from '../notify.js';
 import { applyTheme } from '../theme.js';
+import { summaryCard } from './summary.js';
 
 export default {
   id: 'more',
@@ -44,6 +45,7 @@ function statsSection() {
 
   return h('section', { class: 'stack' },
     h('div', { class: 'section-title' }, icon('chart', 18), ' Gastos'),
+    summaryCard(),
     h('div', { class: 'card pad' },
       h('div', { class: 'muted small' }, 'Gasto por mês (compras registadas)'),
       monthChart(months)),
@@ -170,6 +172,9 @@ function settingsSection() {
           },
         }),
         h('span', {}, 'Notificações neste dispositivo', h('small', { class: 'muted block' }, 'Validades a terminar e produtos que chegam ao mínimo.'))),
+      h('label', { class: 'switch' },
+        h('input', { type: 'checkbox', checked: prefs.get('prices.auto', true), onchange: (e) => prefs.set('prices.auto', e.target.checked) }),
+        h('span', {}, 'Procurar preços sozinho', h('small', { class: 'muted block' }, 'Duas vezes por semana atualiza os preços da lista e avisa quando algo baixa.'))),
       h('div', { class: 'field' }, h('span', {}, 'Lojas para comparar'),
         h('div', { class: 'chip-scroll wrap' }, STORES.map((s) => {
           const cur = prefs.get('compare.stores', STORES.filter((x) => x.online).map((x) => x.id));

@@ -1,7 +1,8 @@
 // Comparação de preços: o mesmo produto e o mais barato da categoria em cada loja.
 import { h, icon, sheet, toast, fmtMoney, prefs } from '../ui.js';
 import { store } from '../store.js';
-import { STORES, storeOf, packsFor } from '../domain.js';
+import { STORES, storeOf, packsFor, priceDrops } from '../domain.js';
+import { notifyNow } from '../notify.js';
 import { PRICES_FUNCTION } from '../config.js';
 
 const MAX_AGE_H = 24; // preços com menos de 24 h não voltam a ser procurados
@@ -20,15 +21,10 @@ export async function openCompare(items) {
     if (stale.length && stores.length) {
       status.replaceChildren(h('div', { class: 'spinner sm' }), ` A procurar ${stale.length} produto(s) em ${stores.length} lojas…`);
       try {
-        const res = await store.invoke(PRICES_FUNCTION, {
-          stores,
-          items: stale.map((it) => ({
-            id: it.key, name: it.product?.name || it.name, brand: it.product?.brand || null,
-            size: it.product?.package_size ? `${it.product.package_size}${it.product.package_unit || ''}` : null,
-            compare_as: it.product?.compare_as || null, category: it.product?.category || null,
-          })),
-        });
-        save(res.results || [], stale);
+        const { results, drops } = await fetchPrices(stale, stores);
+        for (const r of results) { const it = stale.find((x) => x.key === r.id); if (it && !it.product) loose.set(r.id + '|' + r.store, r); }
+        const res = { results };
+        if (drops.length) alertDrops(drops);
         const errors = (res.results || []).filter((r) => r.error);
         const failedStores = [...new Set(errors.map((r) => storeOf(r.store).label))];
         status.textContent = failedStores.length ? `⚠️ Sem resposta de: ${failedStores.join(', ')} (o site pode ter mudado).` : `Atualizado agora.`;
@@ -45,22 +41,6 @@ export async function openCompare(items) {
     if (!it.product) return false;
     const since = new Date(Date.now() - MAX_AGE_H * 3600e3).toISOString();
     return stores.every((st) => store.all('prices').some((p) => p.product_id === it.product.id && p.store === st && p.kind === 'same' && p.fetched_at > since));
-  }
-
-  function save(results, stale) {
-    const byKey = new Map(stale.map((it) => [it.key, it]));
-    const rows = [];
-    for (const r of results) {
-      const it = byKey.get(r.id);
-      if (!it) continue;
-      if (!it.product) { loose.set(r.id + '|' + r.store, r); continue; }
-      for (const kind of ['same', 'cheapest']) {
-        const x = r[kind];
-        if (!x || !(x.price > 0)) continue;
-        rows.push({ product_id: it.product.id, item_name: it.name, store: r.store, kind, name: x.name, price: x.price, unit_price: x.unit_price ?? null, unit_label: x.unit_label ?? null, url: x.url ?? null, image_url: x.image ?? null });
-      }
-    }
-    store.insertMany('prices', rows);
   }
 
   /** { same, cheapest } mais recentes para um item numa loja. */
@@ -138,6 +118,55 @@ export async function openCompare(items) {
   draw();
   run();
   return s;
+}
+
+/** Procura preços no servidor, guarda-os e devolve as descidas em relação ao último preço conhecido. */
+export async function fetchPrices(items, stores) {
+  const res = await store.invoke(PRICES_FUNCTION, {
+    stores,
+    items: items.map((it) => ({
+      id: it.key, name: it.product?.name || it.name, brand: it.product?.brand || null,
+      size: it.product?.package_size ? `${it.product.package_size}${it.product.package_unit || ''}` : null,
+      compare_as: it.product?.compare_as || null, category: it.product?.category || null,
+    })),
+  });
+  const results = res?.results || [];
+  const byKey = new Map(items.map((it) => [it.key, it]));
+  const rows = [];
+  for (const r of results) {
+    const it = byKey.get(r.id);
+    if (!it?.product) continue;
+    for (const kind of ['same', 'cheapest']) {
+      const x = r[kind];
+      if (!x || !(x.price > 0)) continue;
+      rows.push({ product_id: it.product.id, item_name: it.name, store: r.store, kind, name: x.name, price: x.price, unit_price: x.unit_price ?? null, unit_label: x.unit_label ?? null, url: x.url ?? null, image_url: x.image ?? null });
+    }
+  }
+  const drops = priceDrops(store.all('prices'), rows);
+  store.insertMany('prices', rows);
+  return { results, drops };
+}
+
+/** Avisa das descidas de preço (no ecrã e, se ativas, nas notificações). */
+export function alertDrops(drops) {
+  const line = (d) => `${d.name} no ${storeOf(d.store).label}: ${fmtMoney(d.price)} (antes ${fmtMoney(d.before)})`;
+  toast('🔻 Baixou de preço — ' + line(drops[0]) + (drops.length > 1 ? ` e mais ${drops.length - 1}` : ''), { ms: 8000 });
+  notifyNow('🔻 Baixou de preço', drops.slice(0, 4).map(line).join('\n'), 'drops');
+}
+
+/** Duas vezes por semana, ao abrir a app, atualiza os preços da lista em segundo plano. */
+export async function autoPrices(items) {
+  if (store.ctx.mode !== 'supabase' || !prefs.get('prices.auto', true) || !navigator.onLine) return;
+  const last = prefs.get('prices.auto.at', 0);
+  if (Date.now() - last < 3.5 * 86400e3) return;
+  const withProduct = items.filter((it) => it.product).slice(0, 15);
+  if (!withProduct.length) return;
+  prefs.set('prices.auto.at', Date.now());
+  const stores = prefs.get('compare.stores', STORES.filter((s) => s.online).map((s) => s.id)).filter((id) => storeOf(id).online);
+  try {
+    const { drops } = await fetchPrices(withProduct, stores);
+    if (drops.length) alertDrops(drops);
+  } catch (e) { console.warn('Preços automáticos:', e); }
 }
 
 function offerLine(label, o, best) {

@@ -7,6 +7,7 @@ import { openRecipe } from './recipes.js';
 import { currentList } from './shopping.js';
 import { openScanner } from '../scanner.js';
 import { openFresh } from './fresh.js';
+import { summaryCard, showWeeklyOnHome } from './summary.js';
 
 export default {
   id: 'home',
@@ -47,6 +48,7 @@ export default {
           stat('A expirar', expiring.length, 'clock', expiring.length ? 'warn' : '', '#/stock?f=exp'),
           stat('Para comprar', list.length, 'cart', low.length ? 'accent' : '', '#/shopping'),
           budgetStat(spent)),
+        showWeeklyOnHome() && summaryCard({ dismissible: true, onDismiss: draw }),
         meals.length > 0 && section('Hoje', 'calendar', h('div', { class: 'card list' }, meals.map((m) => {
           const r = store.get('recipes', m.recipe_id);
           return h('div', { class: 'event', onclick: () => r && openRecipe(r.id, m) },

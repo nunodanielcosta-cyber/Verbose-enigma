@@ -53,7 +53,7 @@ export function readDateWithCamera() {
 }
 
 // Recorta a faixa central da imagem (onde está a moldura), em tons de cinzento e ampliada: melhora muito o OCR.
-function crop(video) {
+export function crop(video) {
   const w = video.videoWidth;
   const hgt = video.videoHeight;
   const cw = w * 0.8;
@@ -65,6 +65,12 @@ function crop(video) {
   ctx.filter = 'grayscale(1) contrast(1.6)';
   ctx.drawImage(video, (w - cw) / 2, (hgt - ch) / 2, cw, ch, 0, 0, c.width, c.height);
   return c;
+}
+
+/** Procura uma data de validade na imagem atual da câmara. Devolve 'AAAA-MM-DD' ou null. */
+export async function dateFromVideo(video) {
+  if (!video.videoWidth) return null;
+  return findDate(await recognize(crop(video)));
 }
 
 /** Pede uma fotografia (câmara ou galeria). */
