@@ -109,8 +109,9 @@ export function organize(text, opts = {}) {
       current = h.id;
       explicit = true;
       let rest = h.rest;
-      if (expandNormal && SECTION_BY_ID[h.id].macro && rest && isNormalPhrase(rest)) {
-        rest = SECTION_BY_ID[h.id].macro;
+      const macro = opts.macros?.[h.id] || SECTION_BY_ID[h.id].macro;
+      if (expandNormal && macro && rest && isNormalPhrase(rest)) {
+        rest = macro;
       }
       if (rest) append(note, current, ensurePeriod(capitalizeFirst(rest)));
       continue;

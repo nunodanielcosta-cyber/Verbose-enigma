@@ -85,9 +85,9 @@
                 <h4>Pontuação</h4>
                 <p>«ponto», «vírgula», «dois pontos», «ponto e vírgula», «ponto parágrafo», «nova linha», «abre/fecha parênteses», «barra» (8/8 h).</p>
                 <h4>Edição</h4>
-                <p>«apagar última frase» remove a última frase ditada. Pode sempre corrigir o texto à mão.</p>
+                <p>«apagar última frase» remove a última frase ditada. «inserir» + nome de uma frase rápida (ex.: «inserir lavagens nasais») insere essa frase. Pode sempre corrigir o texto à mão.</p>
                 <h4>Atalhos</h4>
-                <p><kbd>F2</kbd> ditar · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> copiar tudo para o SClinico.</p>
+                <p><kbd>F2</kbd> ditar · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> copiar tudo para o SClinico · <kbd>Ctrl</kbd>+<kbd>Z</kbd> (fora dos campos) desfazer.</p>
               </div>
             </div>
           </details>
@@ -217,7 +217,12 @@
           <label>Modelo no servidor
             <input type="text" data-setting="asrServerModel" placeholder="whisper-1">
           </label>
-          <p class="note">O modelo do navegador é descarregado uma vez e guardado em cache; a partir daí a transcrição é feita inteiramente neste computador.</p>
+          <p class="note">A transcrição é feita inteiramente neste computador.</p>
+          <p class="note" id="offlineStatus"></p>
+          <div class="actions" id="dlModelsRow" hidden>
+            <button id="dlModels" class="btn">Descarregar modelos para uso sem internet</button>
+          </div>
+          <div id="dlProgress" class="progress" hidden><div class="bar"><div></div></div><span class="muted small"></span></div>
         </div>
 
         <div class="card">
@@ -256,7 +261,49 @@
           <label class="check"><input type="checkbox" data-setting="upperHeadings"> Títulos em maiúsculas</label>
           <label class="check"><input type="checkbox" data-setting="includeEmpty"> Incluir secções vazias</label>
           <label class="check"><input type="checkbox" data-setting="keepDraft"> Manter rascunho se a página recarregar (apagado ao fechar o separador)</label>
+          <label class="check"><input type="checkbox" data-setting="safetyChecks"> Verificações de segurança antes de copiar (lateralidade, medicação, secções em falta)</label>
+          <label class="check"><input type="checkbox" data-setting="icdSuggest"> Sugerir códigos CID-10-CM para os diagnósticos</label>
           <div class="actions"><button id="resetSettings" class="btn ghost">Repor predefinições</button></div>
+        </div>
+
+        <div class="card">
+          <h2>Cópia de segurança das definições</h2>
+          <p class="note">Exporta definições, textos de exame normal, frases, modelos e correções para um ficheiro .json (para outro computador ou para colegas). Não inclui dados de doentes nem chaves.</p>
+          <div class="actions">
+            <button id="cfgExport" class="btn">Exportar definições</button>
+            <label class="btn">Importar definições<input type="file" id="cfgImport" accept=".json,application/json" hidden></label>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="settings-sec">Personalização</h2>
+      <div class="settings wide">
+        <div class="card">
+          <h2>Textos de exame normal</h2>
+          <p class="note">Inseridos pelo botão «Normal» de cada campo ou ao ditar, por exemplo, «otoscopia normal».</p>
+          <div id="macroEditors"></div>
+          <div class="actions"><button id="macroReset" class="btn ghost">Repor textos originais</button></div>
+        </div>
+
+        <div class="card">
+          <h2>Frases rápidas</h2>
+          <p class="note">Uma por linha: <code>secção | nome | texto</code>. Secções: motivo, hda, antecedentes, otoscopia, rinoscopia, orofaringe, laringe, pescoco, vestibular, complementares, escalas, diagnostico, plano, seguimento. Ao ditar, diga «inserir» e o nome (ex.: «inserir lavagens nasais»).</p>
+          <textarea data-setting="phrases" rows="12" spellcheck="false" class="mono"></textarea>
+          <div class="actions"><button class="btn ghost" data-reset-text="phrases">Repor frases originais</button></div>
+        </div>
+
+        <div class="card">
+          <h2>Modelos de consulta</h2>
+          <p class="note"><code># Nome do modelo</code> abre um modelo. <code>secção: guia</code> mostra no campo o que documentar. <code>secção = texto</code> pré-preenche o campo.</p>
+          <textarea data-setting="templates" rows="12" spellcheck="false" class="mono"></textarea>
+          <div class="actions"><button class="btn ghost" data-reset-text="templates">Repor modelos originais</button></div>
+        </div>
+
+        <div class="card">
+          <h2>Correções personalizadas</h2>
+          <p class="note">Uma por linha: <code>o que é reconhecido =&gt; texto correto</code>. Aplicam-se ao ditado, às transcrições e às respostas da IA. Linhas começadas por <code>#</code> são ignoradas.</p>
+          <textarea data-setting="corrections" rows="8" spellcheck="false" class="mono"></textarea>
+          <div class="actions"><button class="btn ghost" data-reset-text="corrections">Repor exemplos</button></div>
         </div>
       </div>
     </section>

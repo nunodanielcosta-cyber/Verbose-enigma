@@ -1,0 +1,2 @@
+Biblioteca @huggingface/transformers 3.0.2 (Apache-2.0) e o motor onnxruntime-web incluído (MIT),
+guardados localmente para o OtoDita funcionar sem internet.

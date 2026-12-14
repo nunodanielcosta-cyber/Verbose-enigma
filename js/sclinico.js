@@ -30,7 +30,7 @@ export function buildBlocks(note, opts = {}) {
     examLines = [];
   };
   for (const s of SECTIONS) {
-    if (s.group === 'O' && s.id !== 'complementares') {
+    if (s.group === 'O' && s.id !== 'complementares' && s.id !== 'escalas') {
       if (has(s)) examLines.push(`${s.short}: ${val(s)}`);
       continue;
     }

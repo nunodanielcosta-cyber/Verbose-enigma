@@ -131,6 +131,12 @@ export const SECTIONS = [
     llm: 'resultados de exames complementares já realizados (audiograma com limiares/tipo de hipoacusia, timpanograma, TC, RM, PSG/IAH, vHIT, biópsias, análises)',
   },
   {
+    id: 'escalas', group: 'O', label: 'Escalas / questionários', short: 'Escalas',
+    triggers: ['escalas', 'questionarios', 'questionario'],
+    keywords: ['snot', 'snot-22', 'epworth', 'thi', 'dhi', 'vhi', 'vhi-10', 'pontuacao', 'score'],
+    llm: 'escalas/questionários aplicados e respetiva pontuação (SNOT-22, Epworth, THI, DHI, VHI-10)',
+  },
+  {
     id: 'diagnostico', group: 'A', label: 'Diagnóstico / Avaliação', short: 'Diagnóstico',
     triggers: ['hipotese diagnostica', 'hipoteses diagnosticas', 'diagnosticos', 'diagnostico', 'impressao clinica', 'avaliacao', 'conclusao'],
     keywords: ['diagnostico', 'hipotese', 'compativel com', 'sugestivo de', 'sugestiva de', 'provavel', 'a excluir', 'diagnostico diferencial'],

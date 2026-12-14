@@ -38,8 +38,12 @@ func main() {
 
 	noBrowser := false
 	for _, a := range os.Args[1:] {
-		if a == "--sem-navegador" || a == "--no-browser" {
+		switch a {
+		case "--sem-navegador", "--no-browser":
 			noBrowser = true
+		case "--descarregar-modelos", "--download-models":
+			runDownloadCLI()
+			return
 		}
 	}
 
@@ -61,17 +65,23 @@ func main() {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	_ = mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
 	_ = mime.AddExtensionType(".svg", "image/svg+xml")
+	_ = mime.AddExtensionType(".wasm", "application/wasm")
+	_ = mime.AddExtensionType(".onnx", "application/octet-stream")
 
 	sub, err := fs.Sub(webFS, "web")
 	if err != nil {
 		fatal(err.Error())
 	}
+	mDir := modelsDir()
 	mux := http.NewServeMux()
 	mux.Handle("/ollama/", ollamaProxy())
+	// modelos Whisper guardados no disco (modo offline)
+	mux.Handle("/models/", http.StripPrefix("/models/", http.FileServer(http.Dir(mDir))))
+	mux.Handle("/launcher/models", downloadHandler(mDir))
 	mux.HandleFunc("/launcher.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(map[string]any{"app": "OtoDita", "version": version, "ollamaProxy": "/ollama"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"app": "OtoDita", "version": version, "ollamaProxy": "/ollama", "modelDownload": "/launcher/models"})
 	})
 	files := http.FileServer(http.FS(sub))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +93,7 @@ func main() {
 	fmt.Println()
 	fmt.Println("  Aplicação:  ", appURL)
 	fmt.Println("  IA local:    Ollama em http://127.0.0.1:11434 (via ponte /ollama)")
+	fmt.Println("  Modelos:    ", mDir)
 	fmt.Println()
 	fmt.Println("  Mantenha esta janela aberta enquanto usa o OtoDita.")
 	fmt.Println("  Para terminar, feche esta janela.")
@@ -95,7 +106,14 @@ func main() {
 		}()
 	}
 
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	// isolamento entre origens: permite ao Whisper usar vários núcleos do processador
+	isolated := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		mux.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Handler: isolated, ReadHeaderTimeout: 10 * time.Second}
 	if err := srv.Serve(ln); err != nil {
 		fatal(err.Error())
 	}

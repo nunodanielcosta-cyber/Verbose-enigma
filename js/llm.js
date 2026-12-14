@@ -7,7 +7,7 @@ const SOURCE = {
   consulta: 'a transcrição automática de uma consulta de ORL, com diálogo entre médico, doente e eventualmente acompanhante. Não há identificação de quem fala e pode haver erros de reconhecimento de voz. Deduz pelo contexto o que são queixas do doente e o que são achados, decisões e explicações do médico',
 };
 
-export function buildMessages(text, mode = 'ditado') {
+export function buildMessages(text, mode = 'ditado', hint = '') {
   const keys = SECTIONS.map((s) => `  "${s.id}": ${s.llm}`).join('\n');
   const system = `És um assistente de documentação clínica para Otorrinolaringologia (ORL) num hospital português.
 Recebes ${SOURCE[mode] || SOURCE.ditado}.
@@ -28,7 +28,8 @@ Responde APENAS com um objeto JSON válido, sem texto adicional, com exatamente 
 {
 ${keys}
 }`;
-  const user = `Texto a organizar:\n"""\n${text.trim()}\n"""`;
+  const ctx = hint ? `Contexto: consulta do tipo «${hint}».\n\n` : '';
+  const user = `${ctx}Texto a organizar:\n"""\n${text.trim()}\n"""`;
   return [
     { role: 'system', content: system },
     { role: 'user', content: user },
@@ -65,74 +66,95 @@ function base(url) {
 function networkError(settings, err) {
   if (err?.name === 'AbortError') return err;
   const where = base(settings.llmUrl);
-  const extra = settings.llmProvider === 'ollama'
+  const viaLauncher = /\/ollama\/?$/.test(base(settings.llmUrl));
+  const extra = viaLauncher
+    ? 'Confirme que o Ollama está instalado e a correr.'
+    : settings.llmProvider === 'ollama'
     ? `Confirme que o Ollama está a correr e que permite pedidos deste endereço (variável OLLAMA_ORIGINS, ex.: OLLAMA_ORIGINS="${location.origin}").`
     : 'Confirme que o servidor local está a correr e que tem CORS ativo.';
   return new Error(`Não foi possível contactar a IA local em ${where}. ${extra}`);
 }
 
 /**
- * Organiza texto com o modelo local.
- * @returns {Promise<object>} nota com as chaves das secções
+ * Envia mensagens ao modelo local e devolve o texto da resposta.
+ * opts.json = true pede resposta em JSON (Ollama format: json).
  */
-export async function organizeWithLLM(text, mode, settings, { signal, onProgress } = {}) {
-  if (!text || !text.trim()) throw new Error('Não há texto para analisar.');
-  const messages = buildMessages(text, mode);
+export async function chat(messages, settings, { json = false, signal, onProgress, temperature = 0.1 } = {}) {
   let content = '';
-
   try {
     if (settings.llmProvider === 'openai') {
       const headers = { 'Content-Type': 'application/json' };
       if (settings.llmApiKey) headers.Authorization = `Bearer ${settings.llmApiKey}`;
       const res = await fetch(`${base(settings.llmUrl)}/chat/completions`, {
         method: 'POST', headers, signal,
-        body: JSON.stringify({ model: settings.llmModel, messages, temperature: 0.1, stream: false }),
+        body: JSON.stringify({ model: settings.llmModel, messages, temperature, stream: false }),
       });
       if (!res.ok) throw new Error(`Servidor IA respondeu ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const data = await res.json();
       content = data.choices?.[0]?.message?.content || '';
+      onProgress?.(content.length);
     } else {
+      const body = {
+        model: settings.llmModel,
+        messages,
+        stream: true,
+        options: { temperature, num_ctx: Number(settings.llmContext) || 8192 },
+      };
+      if (json) body.format = 'json';
       const res = await fetch(`${base(settings.llmUrl)}/api/chat`, {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: settings.llmModel,
-          messages,
-          stream: true,
-          format: 'json',
-          options: { temperature: 0.1, num_ctx: Number(settings.llmContext) || 8192 },
-        }),
+        body: JSON.stringify(body),
       });
       if (!res.ok) {
-        const body = await res.text();
+        const text = await res.text();
         if (res.status === 502) throw new Error('O Ollama não está a correr neste computador. Abra a aplicação Ollama e tente de novo.');
         if (res.status === 404) throw new Error(`Modelo "${settings.llmModel}" não encontrado no Ollama. Instale com: ollama pull ${settings.llmModel}`);
-        throw new Error(`Ollama respondeu ${res.status}: ${body.slice(0, 300)}`);
+        throw new Error(`Ollama respondeu ${res.status}: ${text.slice(0, 300)}`);
       }
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = '';
+      const handle = (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.error) throw new Error(msg.error);
+        content += msg.message?.content || '';
+        onProgress?.(content.length, content);
+      };
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
         let i;
         while ((i = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, i).trim();
+          handle(buf.slice(0, i));
           buf = buf.slice(i + 1);
-          if (!line) continue;
-          const msg = JSON.parse(line);
-          if (msg.error) throw new Error(msg.error);
-          content += msg.message?.content || '';
-          onProgress?.(content.length);
         }
       }
+      handle(buf);
     }
   } catch (err) {
     if (err instanceof TypeError) throw networkError(settings, err);
     throw err;
   }
+  return content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+}
+
+/**
+ * Organiza texto com o modelo local.
+ * @returns {Promise<object>} nota com as chaves das secções
+ */
+export async function organizeWithLLM(text, mode, settings, { signal, onProgress, hint } = {}) {
+  if (!text || !text.trim()) throw new Error('Não há texto para analisar.');
+  const content = await chat(buildMessages(text, mode, hint), settings, { json: true, signal, onProgress });
   return toNote(parseJsonLoose(content));
+}
+
+/** Gera texto livre (cartas, resumos). */
+export async function generateText(messages, settings, opts = {}) {
+  const t = await chat(messages, settings, { ...opts, temperature: 0.3 });
+  return t.replace(/\*\*(.*?)\*\*/g, '$1').replace(/^#+\s*/gm, '');
 }
 
 /** Verifica a ligação e devolve a lista de modelos disponíveis. */
@@ -152,7 +174,8 @@ export async function listModels(settings, timeoutMs = 4000) {
     const data = await res.json();
     return (data.models || []).map((m) => m.name);
   } catch (err) {
-    if (err instanceof TypeError || err?.name === 'AbortError') throw networkError(settings, err);
+    if (err?.name === 'AbortError') throw networkError(settings, new Error('timeout'));
+    if (err instanceof TypeError) throw networkError(settings, err);
     throw err;
   } finally {
     clearTimeout(timer);

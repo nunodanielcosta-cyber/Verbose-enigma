@@ -1,9 +1,15 @@
 // OtoDita — Web Worker de transcrição com Whisper a correr localmente no navegador (transformers.js)
-// O áudio nunca sai do computador. O modelo é descarregado uma única vez e fica em cache.
-import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2';
+// O áudio nunca sai do computador.
+// Biblioteca e motor guardados localmente (pasta vendor/) — não precisa de internet.
+import { pipeline, env } from '../vendor/transformers/transformers.min.js';
 
-env.allowLocalModels = false;
+// Modelos: primeiro procura na pasta models/ ao lado da aplicação (modo offline,
+// ver «Descarregar modelos» no OtoDita.exe); se não existir, descarrega uma vez e guarda em cache.
+env.allowLocalModels = true;
+env.localModelPath = new URL('../models/', import.meta.url).href;
+env.allowRemoteModels = true;
 env.useBrowserCache = true;
+env.backends.onnx.wasm.wasmPaths = new URL('../vendor/transformers/', import.meta.url).href;
 
 let asr = null;
 let loadedKey = null;

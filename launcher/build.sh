@@ -7,7 +7,7 @@ ROOT=..
 VERSION="${VERSION:-$(date +%Y.%m.%d)}"
 
 rm -rf web && mkdir -p web
-cp -r "$ROOT/index.html" "$ROOT/manifest.webmanifest" "$ROOT/css" "$ROOT/js" "$ROOT/assets" web/
+cp -r "$ROOT/index.html" "$ROOT/manifest.webmanifest" "$ROOT/css" "$ROOT/js" "$ROOT/assets" "$ROOT/vendor" web/
 
 # ícone e metadados do executável (gera rsrc_windows_*.syso)
 "${GOWINRES:-go-winres}" make --product-version "$VERSION.0" --file-version "$VERSION.0" >/dev/null
