@@ -1,5 +1,5 @@
 // Início: resumo do dia — o que expira, o que falta, refeições de hoje e atividade da família.
-import { h, icon, fmtMoney, empty } from '../ui.js';
+import { h, icon, fmtMoney, empty, prefs } from '../ui.js';
 import { store } from '../store.js';
 import { expiryStatus, useFirst, isTracked, todayISO, MEALS, effectiveExpiry } from '../domain.js';
 import { productRow, warnDays, eventRow, openProductForm } from './product.js';
@@ -46,7 +46,7 @@ export default {
         h('div', { class: 'stats' },
           stat('A expirar', expiring.length, 'clock', expiring.length ? 'warn' : '', '#/stock?f=exp'),
           stat('Para comprar', list.length, 'cart', low.length ? 'accent' : '', '#/shopping'),
-          stat('Gasto este mês', spent ? fmtMoney(spent) : '—', 'chart', '', '#/more')),
+          budgetStat(spent)),
         meals.length > 0 && section('Hoje', 'calendar', h('div', { class: 'card list' }, meals.map((m) => {
           const r = store.get('recipes', m.recipe_id);
           return h('div', { class: 'event', onclick: () => r && openRecipe(r.id, m) },
@@ -72,6 +72,13 @@ export default {
 
 function stat(label, value, ic, cls, href) {
   return h('a', { class: 'stat ' + cls, href }, h('div', { class: 'stat-icon' }, icon(ic, 18)), h('div', { class: 'stat-val' }, value), h('div', { class: 'stat-label' }, label));
+}
+
+function budgetStat(spent) {
+  const budget = Number(prefs.get('budget', 0)) || 0;
+  if (!budget) return stat('Gasto este mês', spent ? fmtMoney(spent) : '—', 'chart', '', '#/more');
+  const left = budget - spent;
+  return stat(left >= 0 ? 'Sobra do orçamento' : 'Acima do orçamento', fmtMoney(Math.abs(left)), 'chart', left < 0 ? 'warn' : '', '#/more');
 }
 
 function section(title, ic, ...content) {

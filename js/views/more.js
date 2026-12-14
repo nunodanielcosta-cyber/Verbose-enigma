@@ -4,6 +4,7 @@ import { store } from '../store.js';
 import { groupOf, STORES } from '../domain.js';
 import { receiptFlow } from './receipt.js';
 import { enableNotifications } from '../notify.js';
+import { applyTheme } from '../theme.js';
 
 export default {
   id: 'more',
@@ -46,6 +47,7 @@ function statsSection() {
     h('div', { class: 'card pad' },
       h('div', { class: 'muted small' }, 'Gasto por mês (compras registadas)'),
       monthChart(months)),
+    budgetCard(months[5].value),
     byGroup.size > 0 && h('div', { class: 'card pad' },
       h('div', { class: 'muted small' }, 'Este mês por tipo'),
       hbars([...byGroup].sort((a, b) => b[1] - a[1]).map(([g, v]) => ({ label: `${groupOf(g).emoji} ${groupOf(g).label}`, value: v, text: fmtMoney(v) })))),
@@ -54,6 +56,20 @@ function statsSection() {
         top.length ? h('ol', { class: 'toplist' }, top.map(([n, q]) => h('li', {}, h('span', {}, n), h('span', { class: 'muted' }, fmtQty(+q.toFixed(1)))))) : h('p', { class: 'muted small' }, 'Sem dados ainda')),
       h('div', { class: 'card pad center' }, h('div', { class: 'muted small' }, 'Desperdício (30 dias)'),
         h('div', { class: 'big' }, wasted), h('div', { class: 'small ' + (wasted ? 'warn-text' : 'ok-text') }, wasted ? 'produtos deitados fora' : 'Nada deitado fora 👏'))));
+}
+
+function budgetCard(spent) {
+  const budget = Number(prefs.get('budget', 0)) || 0;
+  if (!budget) return null;
+  const day = new Date().getDate();
+  const daysIn = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+  const pace = (spent / day) * daysIn; // ao ritmo atual, quanto se gasta no mês
+  const over = spent > budget;
+  return h('div', { class: 'card pad budget' + (over ? ' over' : '') },
+    h('div', { class: 'row between' }, h('span', { class: 'muted small' }, 'Orçamento deste mês'), h('span', { class: 'strong' }, `${fmtMoney(spent)} de ${fmtMoney(budget)}`)),
+    h('div', { class: 'bar', style: { maxWidth: 'none', height: '10px' } }, h('i', { style: { width: Math.min(100, (spent / budget) * 100) + '%' } })),
+    h('div', { class: 'small ' + (over || pace > budget * 1.05 ? 'warn-text' : 'ok-text') },
+      over ? `Passaram ${fmtMoney(spent - budget)} do orçamento.` : pace > budget * 1.05 ? `A este ritmo vão gastar ~${fmtMoney(pace)} este mês.` : `Dentro do orçamento — sobram ${fmtMoney(budget - spent)}.`));
 }
 
 /** Barras verticais de uma só série, com valor por cima da barra mais recente e detalhe ao passar o rato. */
@@ -136,12 +152,16 @@ function settingsSection() {
       toast('Nome atualizado');
     },
   });
+  const budget = h('input', { type: 'number', min: 0, step: 10, inputmode: 'decimal', placeholder: 'Sem limite', value: prefs.get('budget', '') || '', onchange: (e) => { prefs.set('budget', Math.max(0, parseFloat(e.target.value) || 0)); toast('Orçamento guardado'); } });
+  const theme = h('select', { value: prefs.get('theme', ''), onchange: (e) => { prefs.set('theme', e.target.value); applyTheme(); } },
+    h('option', { value: '' }, 'Automático'), h('option', { value: 'light' }, 'Claro'), h('option', { value: 'dark' }, 'Escuro'));
   const warn = h('input', { type: 'number', min: 1, max: 60, value: prefs.get('warnDays', 5), onchange: (e) => { prefs.set('warnDays', Math.max(1, parseInt(e.target.value, 10) || 5)); toast('Guardado'); } });
   const notifOn = prefs.get('notify', false) && 'Notification' in window && Notification.permission === 'granted';
   return h('section', { class: 'stack' },
     h('div', { class: 'section-title' }, icon('settings', 18), ' Definições'),
     h('div', { class: 'card pad stack' },
       h('div', { class: 'grid2' }, field('O meu nome', name), field('Avisar validade (dias antes)', warn)),
+      h('div', { class: 'grid2' }, field('Orçamento mensal (€)', budget), field('Aspeto', theme)),
       h('label', { class: 'switch' },
         h('input', {
           type: 'checkbox', checked: notifOn, onchange: async (e) => {
@@ -176,12 +196,32 @@ function dataSection() {
         if (await confirmSheet('Apagar as alterações e repor os dados de exemplo?')) { localStorage.removeItem('despensa.demo.v2'); location.reload(); }
       }),
       demo && menuItem('link', 'Ligar ao Supabase', 'Para partilhar com a família', () => { prefs.set('supabase', null); location.reload(); }),
+      !demo && menuItem('key', 'Definir palavra-passe', 'Para entrar sem esperar pelo email', setPassword),
       !demo && menuItem('logout', 'Terminar sessão', store.ctx.userEmail || '', async () => { await store.ctx.client.auth.signOut(); location.reload(); })),
     h('p', { class: 'muted small center' }, demo ? 'Modo demonstração: os dados ficam só neste browser.' : 'Dados sincronizados em tempo real com a família.'));
 }
 
 const menuItem = (ic, title, sub, onclick) => h('button', { class: 'menu-item', onclick }, h('span', { class: 'menu-icon' }, icon(ic, 18)),
   h('span', { class: 'grow' }, h('span', { class: 'block strong' }, title), sub && h('span', { class: 'block muted small' }, sub)), icon('chevronR', 18));
+
+function setPassword() {
+  sheet('Palavra-passe', (close) => {
+    const pass = h('input', { type: 'password', minlength: 6, required: true, autocomplete: 'new-password', placeholder: 'mínimo 6 caracteres' });
+    return h('form', {
+      class: 'stack', onsubmit: async (e) => {
+        e.preventDefault();
+        const btn = e.target.querySelector('button');
+        btn.disabled = true;
+        const { error } = await store.ctx.client.auth.updateUser({ password: pass.value });
+        btn.disabled = false;
+        if (error) return toast(error.message, { type: 'error', ms: 6000 });
+        close();
+        toast('Palavra-passe guardada — da próxima vez entra com ela');
+      },
+    }, h('p', { class: 'muted' }, `Para entrares noutro telemóvel ou computador com ${store.ctx.userEmail || 'o teu email'} sem precisares do link do email.`),
+    field('Nova palavra-passe', pass), h('button', { class: 'btn primary block' }, 'Guardar'));
+  });
+}
 
 function exportData() {
   const dump = Object.fromEntries(['products', 'recipes', 'meal_plan', 'shopping_items', 'prices', 'events'].map((t) => [t, store.all(t)]));

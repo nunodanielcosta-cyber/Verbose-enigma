@@ -413,3 +413,65 @@ export function productEmoji(p) {
   for (const [re, e] of CAT_EMOJI) if (new RegExp(re).test(t)) return e;
   return groupOf(p.grp).emoji;
 }
+
+// ---------- Sugerir o plano da semana ----------
+/**
+ * Preenche as refeições vazias com receitas: primeiro as que aproveitam o que está a expirar,
+ * depois as que já se podem fazer com o que há em casa; evita repetir receitas na mesma semana
+ * e as feitas nos últimos 7 dias. Devolve [{ day, meal, recipe_id, servings }].
+ */
+export function suggestWeek({ recipes, products, plan, from, days = 7, meals = MEALS.map((m) => m.id), warnDays = 5, today = todayISO() }) {
+  if (!recipes.length) return [];
+  const expiring = new Set(products.filter((p) => ['soon', 'past'].includes(expiryStatus(p, warnDays)?.level)).map((p) => p.id));
+  const recent = new Map(); // receita → vezes usada recentemente / nesta semana
+  const bump = (id, n = 1) => recent.set(id, (recent.get(id) || 0) + n);
+  const end = addDays(from, days - 1);
+  for (const e of plan) {
+    if (e.day >= addDays(from, -7) && e.day <= end) bump(e.recipe_id);
+  }
+  const base = new Map(recipes.map((r) => {
+    const st = recipeStatus(r, products);
+    const uses = (r.ingredients || []).filter((i) => expiring.has(i.product_id)).length;
+    return [r.id, uses * 3 - st.missing * 2 - st.unknown * 0.5];
+  }));
+  const out = [];
+  for (let i = 0; i < days; i++) {
+    const day = addDays(from, i);
+    if (day < today) continue;
+    for (const meal of meals) {
+      if (plan.some((e) => e.day === day && e.meal === meal)) continue;
+      let best = null;
+      for (const r of recipes) {
+        const s = base.get(r.id) - (recent.get(r.id) || 0) * 4;
+        if (!best || s > best.s || (s === best.s && r.name.localeCompare(best.r.name, 'pt') < 0)) best = { r, s };
+      }
+      out.push({ day, meal, recipe_id: best.r.id, servings: best.r.servings || 2 });
+      bump(best.r.id);
+      // o que expira só conta uma vez: depois de usado, deixa de dar pontos
+      for (const ing of best.r.ingredients || []) {
+        if (expiring.delete(ing.product_id)) for (const r of recipes) if ((r.ingredients || []).some((x) => x.product_id === ing.product_id)) base.set(r.id, base.get(r.id) - 3);
+      }
+    }
+  }
+  return out;
+}
+
+// ---------- Texto da lista para partilhar ----------
+export function listToText(items, { title = 'Lista de compras' } = {}) {
+  const groups = new Map();
+  for (const it of items) {
+    const k = it.product?.category || 'Outros';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(it);
+  }
+  const keys = [...groups.keys()].sort((a, b) => (a === 'Outros') - (b === 'Outros') || a.localeCompare(b, 'pt'));
+  const fmt = (n) => Number(Number(n).toFixed(2)).toLocaleString('pt-PT');
+  const lines = [`🛒 ${title}`];
+  for (const k of keys) {
+    lines.push('', `*${k}*`);
+    for (const it of groups.get(k).sort((a, b) => a.name.localeCompare(b.name, 'pt'))) {
+      lines.push(`☐ ${it.name} — ${fmt(it.qty)}${it.unit ? ' ' + it.unit : ''}`);
+    }
+  }
+  return lines.join('\n');
+}

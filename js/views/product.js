@@ -85,6 +85,7 @@ export function openProduct(id) {
       h('div', { class: 'actions' },
         p.qty > 0 && !p.opened_at && h('button', { class: 'btn soft', onclick: () => markOpened(p).then(refresh) }, icon('open', 18), 'Abrir'),
         h('button', { class: 'btn soft', onclick: () => addToList(p) }, icon('cart', 18), 'Para a lista'),
+        p.qty > 0 && !isFrozen(p) && h('button', { class: 'btn soft', onclick: () => { freeze(p); refresh(); } }, icon('snow', 18), 'Congelar'),
         p.qty > 0 && h('button', { class: 'btn soft', onclick: () => waste(p).then(refresh) }, icon('trash', 18), 'Deitar fora'),
         h('button', { class: 'btn soft', onclick: () => { close(); openProductForm(p); } }, icon('edit', 18), 'Editar')),
       sug && h('div', { class: 'tip' }, icon('sparkles', 18),
@@ -110,7 +111,7 @@ export function openProduct(id) {
 
 const info = (label, value, extra) => h('div', { class: 'info-box card' }, h('div', { class: 'muted small' }, label), h('div', { class: 'strong' }, value), extra);
 
-const EVENT_TEXT = { consume: 'gastou', add: 'adicionou', buy: 'comprou', waste: 'deitou fora', open: 'abriu', cook: 'cozinhou com', adjust: 'acertou' };
+const EVENT_TEXT = { consume: 'gastou', add: 'adicionou', buy: 'comprou', waste: 'deitou fora', open: 'abriu', cook: 'cozinhou com', adjust: 'acertou', freeze: 'congelou' };
 export function eventRow(e) {
   const q = e.delta ? `${fmtQty(Math.abs(e.delta))} ` : '';
   return h('div', { class: 'event' },
@@ -135,6 +136,17 @@ async function markOpened(p) {
   store.update('products', p.id, { opened_at: todayISO(), open_days: days });
   store.log('open', p, null);
   toast(`${p.name} marcado como aberto`);
+}
+
+const isFrozen = (p) => /congel/i.test(p.location || '');
+
+/** Congelar: passa para o congelador e a validade estica para 3 meses (frescos e carne). */
+function freeze(p) {
+  const exp = addDays(todayISO(), 90);
+  const prev = { location: p.location ?? null, expiry: p.expiry ?? null, opened_at: p.opened_at ?? null };
+  store.update('products', p.id, { location: 'Congelador', expiry: exp, opened_at: null });
+  const ev = store.log('freeze', p, null);
+  toast(`❄️ ${p.name} no congelador — validade ${fmtDate(exp)}`, { action: 'Anular', ms: 5000, onAction: () => { store.update('products', p.id, prev); store.remove('events', ev.id); } });
 }
 
 async function waste(p) {

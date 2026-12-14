@@ -121,3 +121,39 @@ test('frescos avisam só no fim', () => {
   assert.equal(expiryStatus({ qty: 3, shelf_days: 5, expiry: addDays(today, 5) }, 5).level, 'ok');
   assert.equal(expiryStatus({ qty: 3, shelf_days: 5, expiry: addDays(today, 2) }, 5).level, 'soon');
 });
+
+import { suggestWeek, listToText } from '../js/domain.js';
+
+test('suggestWeek: preenche só refeições vazias, prefere o que expira e não repete', () => {
+  const today = '2026-12-14';
+  const products = [
+    { id: 'p1', name: 'Natas', qty: 1, unit: 'un', expiry: '2026-12-15' },
+    { id: 'p2', name: 'Massa', qty: 5, unit: 'un' },
+  ];
+  const recipes = [
+    { id: 'a', name: 'Arroz', servings: 4, ingredients: [{ name: 'Arroz', qty: 1, unit: 'un' }] },
+    { id: 'b', name: 'Bacalhau com natas', servings: 4, ingredients: [{ product_id: 'p1', name: 'Natas', qty: 1, unit: 'un' }] },
+    { id: 'c', name: 'Massa', servings: 4, ingredients: [{ product_id: 'p2', name: 'Massa', qty: 1, unit: 'un' }] },
+  ];
+  const plan = [{ day: today, meal: 'almoco', recipe_id: 'a' }];
+  const out = suggestWeek({ recipes, products, plan, from: today, days: 2, today });
+  assert.equal(out.length, 3); // 4 refeições − 1 já planeada
+  assert.ok(!out.some((e) => e.day === today && e.meal === 'almoco'));
+  assert.equal(out[0].recipe_id, 'b'); // usa as natas a expirar
+  assert.equal(out[1].recipe_id, 'c'); // depois uma que ainda não foi usada
+});
+
+test('suggestWeek: não sugere dias passados', () => {
+  const out = suggestWeek({ recipes: [{ id: 'a', name: 'A', ingredients: [] }], products: [], plan: [], from: '2026-12-14', days: 3, today: '2026-12-16' });
+  assert.deepEqual([...new Set(out.map((e) => e.day))], ['2026-12-16']);
+});
+
+test('listToText agrupa por corredor', () => {
+  const txt = listToText([
+    { name: 'Leite', qty: 6, unit: 'L', product: { category: 'Laticínios' } },
+    { name: 'Pilhas', qty: 1, unit: '' },
+  ], { title: 'Casa' });
+  assert.match(txt, /🛒 Casa/);
+  assert.ok(txt.indexOf('*Laticínios*') < txt.indexOf('*Outros*'));
+  assert.match(txt, /☐ Leite — 6 L/);
+});

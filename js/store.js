@@ -26,9 +26,23 @@ export const store = {
   async start(ctx, adp) {
     this.ctx = ctx;
     adapter = adp;
-    await this.reload();
+    try {
+      await this.reload();
+    } catch (e) {
+      // Sem rede: abre com a última cópia guardada neste dispositivo.
+      const snap = adapter.cached?.();
+      if (!snap) throw e;
+      fill(snap);
+      emit('*');
+      this.offline = true;
+    }
     adapter.subscribe((ev) => {
-      if (ev.reload) return this.reload();
+      if (ev.reload) {
+        return this.reload()
+          .then(() => { this.offline = false; })
+          .catch(() => { this.offline = true; })
+          .finally(() => window.dispatchEvent(new Event('despensa:net')));
+      }
       if (ev.type === 'delete') data[ev.table].delete(ev.id);
       else data[ev.table].set(ev.row.id, ev.row);
       emit(ev.table, ev.row && ev.row.user_id !== ctx.userId ? ev : null);
@@ -37,12 +51,12 @@ export const store = {
 
   async reload() {
     const rows = await adapter.loadAll();
-    for (const t of TABLES) {
-      data[t].clear();
-      for (const r of rows[t] || []) data[t].set(r.id, r);
-    }
+    fill(rows);
     emit('*');
   },
+
+  /** Quantas alterações estão à espera de rede para serem enviadas. */
+  pending() { return adapter?.pending?.() || 0; },
 
   insert(t, row) {
     const full = { id: uuid(), household_id: this.ctx.householdId, ...row };
@@ -107,7 +121,15 @@ export const store = {
   invoke(fn, body) { return adapter.invoke(fn, body); },
 };
 
+function fill(rows) {
+  for (const t of TABLES) {
+    data[t].clear();
+    for (const r of rows[t] || []) data[t].set(r.id, r);
+  }
+}
+
 function emit(table, remote = null) {
+  adapter?.save?.(data);
   changed.add(table);
   if (remote) listeners.forEach((fn) => fn({ remote }));
   if (scheduled) return;
@@ -127,9 +149,68 @@ function fail(e) {
 
 // ---------- Supabase ----------
 export function supabaseAdapter(sb, householdId) {
-  const check = ({ error }) => { if (error) throw error; };
+  const CACHE = 'despensa.cache.' + householdId;
+  const OUTBOX = 'despensa.outbox.' + householdId;
+  const readJSON = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) ?? def; } catch { return def; } };
+  const writeJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sem espaço */ } };
+  let outbox = readJSON(OUTBOX, []);
+  let flushing = null;
+  let saveTimer = null;
+
+  const isNetwork = (err) => !navigator.onLine || /fetch|network|load failed|timeout|ECONN/i.test(String(err?.message || err));
+  const exec = async ({ op, t, row, rows, id, patch }) => {
+    let res;
+    if (op === 'insert') res = await sb.from(t).upsert(clean(row), { onConflict: 'id', ignoreDuplicates: true });
+    else if (op === 'insertMany') res = await sb.from(t).upsert(rows.map(clean), { onConflict: 'id', ignoreDuplicates: true });
+    else if (op === 'update') res = await sb.from(t).update(clean(patch)).eq('id', id);
+    else if (op === 'remove') res = await sb.from(t).delete().eq('id', id);
+    if (res.error) throw res.error;
+  };
+  /** Envia já; sem rede, guarda na "caixa de saída" e envia quando a rede voltar (pela mesma ordem). */
+  const run = async (job) => {
+    if (outbox.length) { outbox.push(job); writeJSON(OUTBOX, outbox); changedNet(); return; }
+    try { await exec(job); } catch (e) {
+      if (!isNetwork(e)) throw e;
+      outbox.push(job); writeJSON(OUTBOX, outbox); changedNet();
+    }
+  };
+  async function flush() {
+    if (flushing) return flushing;
+    flushing = (async () => {
+      while (outbox.length) {
+        try { await exec(outbox[0]); } catch (e) {
+          if (isNetwork(e)) break;
+          console.warn('Alteração descartada:', e, outbox[0]); // ex.: o produto foi apagado por outra pessoa
+        }
+        outbox.shift();
+        writeJSON(OUTBOX, outbox);
+      }
+      flushing = null;
+      changedNet();
+    })();
+    return flushing;
+  }
+  const changedNet = () => window.dispatchEvent(new Event('despensa:net'));
+
   return {
+    pending: () => outbox.length,
+    cached: () => readJSON(CACHE, null),
+    save(mem) {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        const snap = {};
+        for (const t of TABLES) {
+          let rows = [...mem[t].values()];
+          if (t === 'events') rows = rows.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300);
+          if (t === 'prices') rows = rows.sort((a, b) => (b.fetched_at || '').localeCompare(a.fetched_at || '')).slice(0, 1500);
+          snap[t] = rows;
+        }
+        writeJSON(CACHE, snap);
+      }, 800);
+    },
     async loadAll() {
+      await flush();
+      if (outbox.length) throw new Error('Sem rede');
       const out = {};
       await Promise.all(TABLES.map(async (t) => {
         let q = sb.from(t).select('*').eq('household_id', householdId);
@@ -141,10 +222,10 @@ export function supabaseAdapter(sb, householdId) {
       }));
       return out;
     },
-    insert: async (t, row) => check(await sb.from(t).insert(clean(row))),
-    insertMany: async (t, rows) => check(await sb.from(t).insert(rows.map(clean))),
-    update: async (t, id, patch) => check(await sb.from(t).update(clean(patch)).eq('id', id)),
-    remove: async (t, id) => check(await sb.from(t).delete().eq('id', id)),
+    insert: (t, row) => run({ op: 'insert', t, row }),
+    insertMany: (t, rows) => run({ op: 'insertMany', t, rows }),
+    update: (t, id, patch) => run({ op: 'update', t, id, patch }),
+    remove: (t, id) => run({ op: 'remove', t, id }),
     async invoke(fn, body) {
       const { data: res, error } = await sb.functions.invoke(fn, { body });
       if (error) throw error;
@@ -160,7 +241,10 @@ export function supabaseAdapter(sb, householdId) {
       }
       ch.subscribe((status) => { if (status === 'CHANNEL_ERROR') console.warn('Tempo real indisponível'); });
       // Ao voltar à app depois de estar em segundo plano, recarrega (pode ter perdido alterações).
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cb({ reload: true }); });
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine) cb({ reload: true }); });
+      // A rede voltou: envia o que ficou guardado e atualiza.
+      window.addEventListener('online', () => cb({ reload: true }));
+      window.addEventListener('offline', changedNet);
     },
   };
 }

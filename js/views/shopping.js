@@ -1,7 +1,7 @@
 // Lista de compras: gerada a partir do stock (mín./máx.), do plano de refeições e de itens manuais.
 import { h, icon, sheet, field, toast, fmtQty, fmtMoney, empty, prefs, stepper } from '../ui.js';
 import { store } from '../store.js';
-import { shoppingList, STORES, storeOf, latestPrices, packsFor, bestMatch, groupOf, todayISO, addDays } from '../domain.js';
+import { shoppingList, STORES, storeOf, latestPrices, packsFor, bestMatch, groupOf, todayISO, addDays, listToText } from '../domain.js';
 import { thumb, restock, openProduct } from './product.js';
 import { openCompare } from './prices.js';
 import { receiptFlow } from './receipt.js';
@@ -63,6 +63,7 @@ export default {
             h('div', { class: 'small' }, priced ? `estimativa (${priced}/${items.length} com preço)` : 'compara preços para estimar'))),
         h('div', { class: 'toolbar' },
           h('button', { class: 'btn primary', disabled: !items.length, onclick: () => openCompare(items) }, icon('store', 18), 'Comparar preços'),
+          h('button', { class: 'btn soft', disabled: !items.length, onclick: () => shareList(items) }, icon('share', 18), 'Partilhar'),
           h('button', { class: 'btn soft', onclick: () => receiptFlow() }, icon('receipt', 18), 'Ler talão')),
         h('div', { class: 'filters' },
           h('select', { 'aria-label': 'Estou na loja', value: atStore(), onchange: (e) => { prefs.set('shop.store', e.target.value); draw(); } },
@@ -106,6 +107,17 @@ export default {
     return { update: draw };
   },
 };
+
+/** Envia a lista por WhatsApp, SMS, email… (ou copia, se o browser não souber partilhar). */
+async function shareList(items) {
+  const text = listToText(items, { title: 'Lista de compras — ' + (store.ctx.household?.name || 'Despensa') });
+  if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  sheet('Partilhar lista', (close) => h('div', { class: 'stack' },
+    h('textarea', { rows: 10, readonly: true, value: text }),
+    h('div', { class: 'row-end' },
+      h('a', { class: 'btn soft', href: 'https://wa.me/?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, 'WhatsApp'),
+      h('button', { class: 'btn primary', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('Lista copiada'); close(); } catch { toast('Seleciona o texto e copia', { type: 'error' }); } } }, 'Copiar'))));
+}
 
 function parseQtyName(text) {
   const m = text.match(/^(\d+(?:[.,]\d+)?)\s*x?\s+(.+)$/i);

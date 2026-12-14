@@ -2,6 +2,7 @@
 import { h, icon, toast } from './ui.js';
 import { store } from './store.js';
 import { boot } from './auth.js';
+import { applyTheme } from './theme.js';
 import { startNotifications } from './notify.js';
 import { openScanner } from './scanner.js';
 import { listen, voiceSupported } from './voice.js';
@@ -19,6 +20,7 @@ const root = document.getElementById('app');
 let current = null; // { id, ctrl }
 
 async function start() {
+  applyTheme();
   try {
     const { ctx, adapter } = await boot(root);
     root.replaceChildren(h('div', { class: 'loading' }, h('div', { class: 'spinner' }), 'A abrir a despensa…'));
@@ -60,14 +62,29 @@ function shell() {
       voiceSupported() && h('button', { class: 'icon-btn', 'aria-label': 'Comando de voz', onclick: listen }, icon('mic')),
       h('a', { class: 'avatar', href: '#/more', 'aria-label': 'Mais' }, (store.ctx.userName || '?')[0].toUpperCase())),
     store.ctx.mode === 'demo' && h('div', { class: 'demo-banner' }, icon('sparkles', 16), 'Modo demonstração — dados de exemplo só neste browser'),
+    els.net = h('div', { class: 'offline-banner', hidden: true, role: 'status' }, icon('wifiOff', 16), h('span', {})),
     els.view, els.fab, els.nav,
   ].filter(Boolean)); // sem isto, a faixa ausente aparecia escrita como "false"
   updateBadge();
+  updateNet();
+  for (const ev of ['online', 'offline', 'despensa:net']) window.addEventListener(ev, updateNet);
+}
+
+/** Faixa "sem rede": a app continua a funcionar e envia as alterações quando a rede voltar. */
+function updateNet() {
+  if (store.ctx.mode !== 'supabase') return;
+  const n = store.pending();
+  const offline = !navigator.onLine || store.offline;
+  els.net.hidden = !offline && !n;
+  els.net.lastChild.textContent = offline
+    ? `Sem rede — ${n ? `${n} alteraç${n === 1 ? 'ão guardada' : 'ões guardadas'} neste telemóvel; ` : ''}enviamos quando a rede voltar.`
+    : `A enviar ${n} alteraç${n === 1 ? 'ão' : 'ões'}…`;
 }
 
 function route() {
   const id = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'home';
   const view = VIEWS[id] || home;
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close()); // mudar de página fecha painéis abertos
   els.view.replaceChildren();
   els.view.className = 'view-' + view.id;
   const ctrl = view.mount(els.view) || {};

@@ -55,7 +55,29 @@
     color-scheme: dark;
   }
 }
-:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="dark"] {
+  --bg: #0d1411;
+  --surface: #16201b;
+  --surface-2: #1c2822;
+  --text: #e8f0ec;
+  --muted: #93a49b;
+  --border: #26342d;
+  --primary: #2fc48d;
+  --primary-2: #25a98a;
+  --primary-soft: #173a2c;
+  --on-primary: #06140e;
+  --warn: #f0a447;
+  --warn-soft: #3a2a14;
+  --danger: #ff6b7d;
+  --danger-soft: #3d1a20;
+  --info: #7da2f5;
+  --info-soft: #1b2742;
+  --ok: #4fd39a;
+  --ok-soft: #163527;
+  --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 8px 24px rgb(0 0 0 / .25);
+  --shadow-lg: 0 18px 50px rgb(0 0 0 / .5);
+  color-scheme: dark;
+}
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { background: var(--bg); }
@@ -545,3 +567,12 @@ dialog.sheet::backdrop { background: rgb(5 15 10 / .45); backdrop-filter: blur(2
 .rrow.off { opacity: .55; }
 .rrow-qty { display: grid; gap: 2px; justify-items: center; width: 74px; flex-shrink: 0; }
 .rrow-qty input { padding: 8px; text-align: center; }
+
+/* ---------- Sem rede ---------- */
+.offline-banner { display:flex; align-items:center; gap:8px; margin:0 var(--gutter) 8px; padding:8px 12px; border-radius:var(--radius-sm); background:var(--warn-soft); color:var(--warn); font-size:.85rem; font-weight:600; }
+.offline-banner[hidden] { display:none; }
+/* ---------- Orçamento ---------- */
+.budget { display:grid; gap:6px; }
+.budget .bar i { background:var(--primary); }
+.budget.over .bar i { background:var(--danger); }
+.seg.small button { padding:6px 10px; font-size:.85rem; }

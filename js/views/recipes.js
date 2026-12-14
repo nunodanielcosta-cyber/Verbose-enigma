@@ -1,7 +1,7 @@
 // Receitas e plano semanal de refeições.
 import { h, icon, sheet, field, toast, fmtQty, empty, confirmSheet, prefs, stepper } from '../ui.js';
 import { store } from '../store.js';
-import { recipeStatus, useFirst, MEALS, todayISO, addDays, convertToProduct, planNeeds, normalize, UNITS } from '../domain.js';
+import { recipeStatus, useFirst, MEALS, todayISO, addDays, convertToProduct, planNeeds, normalize, UNITS, suggestWeek } from '../domain.js';
 import { warnDays } from './product.js';
 
 const DAY = new Intl.DateTimeFormat('pt-PT', { weekday: 'short', day: 'numeric' });
@@ -62,6 +62,9 @@ export default {
           ? h('span', {}, h('strong', {}, `${missing} ingrediente(s) em falta`), ' para as refeições planeadas. Já estão na lista de compras.')
           : 'Tens tudo o que precisas para as refeições planeadas.'),
         missing > 0 && h('a', { class: 'btn small', href: '#/shopping' }, 'Ver lista')),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn soft', onclick: () => autoPlan(weekStart) }, icon('sparkles', 18), 'Sugerir a semana'),
+          plan.some((e) => e.day >= days[0] && e.day <= days[6] && !e.cooked && e.day >= todayISO()) && h('button', { class: 'btn ghost', onclick: () => clearWeek(days) }, icon('trash', 18), 'Limpar')),
         ...days.map((d) => h('div', { class: 'day' + (d === todayISO() ? ' today' : '') },
           h('div', { class: 'day-label' }, LONG.format(new Date(d + 'T00:00:00'))),
           h('div', { class: 'meals' }, MEALS.map((m) => {
@@ -82,6 +85,21 @@ export default {
     return { update: draw, fab: () => (tab === 'plan' ? pickRecipe(todayISO(), 'jantar') : openRecipeForm()) };
   },
 };
+
+/** Preenche as refeições vazias da semana com sugestões e deixa anular. */
+function autoPlan(weekStart) {
+  if (!store.all('recipes').length) return toast('Primeiro guarda algumas receitas', { type: 'error' });
+  const rows = suggestWeek({ recipes: store.all('recipes'), products: store.all('products'), plan: store.all('meal_plan'), from: weekStart, warnDays: warnDays() });
+  if (!rows.length) return toast('A semana já está toda planeada');
+  const added = store.insertMany('meal_plan', rows.map((r) => ({ ...r, cooked: false })));
+  toast(`${added.length} refeições sugeridas — o que falta já está na lista`, { action: 'Anular', ms: 6000, onAction: () => added.forEach((e) => store.remove('meal_plan', e.id)) });
+}
+
+async function clearWeek(days) {
+  const rows = store.all('meal_plan').filter((e) => e.day >= days[0] && e.day <= days[6] && !e.cooked && e.day >= todayISO());
+  if (!(await confirmSheet(`Tirar ${rows.length} refeição(ões) por fazer do plano desta semana?`, { ok: 'Limpar', danger: true }))) return;
+  rows.forEach((e) => store.remove('meal_plan', e.id));
+}
 
 function mondayOf(iso) {
   const d = new Date(iso + 'T00:00:00');
