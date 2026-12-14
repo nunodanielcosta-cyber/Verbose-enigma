@@ -63,7 +63,7 @@ export function expiryStatus(p, warnDays = 5) {
 }
 
 // ---------- Unidades ----------
-const FACTORS = { g: ['kg', 0.001], kg: ['kg', 1], mg: ['kg', 1e-6], ml: ['L', 0.001], cl: ['L', 0.01], l: ['L', 1], lt: ['L', 1] };
+const FACTORS = { g: ['kg', 0.001], kg: ['kg', 1], mg: ['kg', 1e-6], ml: ['L', 0.001], cl: ['L', 0.01], dl: ['L', 0.1], l: ['L', 1], lt: ['L', 1] };
 const base = (u) => FACTORS[(u || '').toLowerCase()];
 
 /** Converte uma quantidade de uma receita (ex.: 200 g) para a unidade do produto (ex.: 0,2 kg ou 0,2 pacotes de 1 kg). */
@@ -71,6 +71,8 @@ export function convertToProduct(qty, unit, p) {
   if (!unit || !p || unit === p.unit) return qty;
   const from = base(unit);
   const to = base(p.unit);
+  // "2 cebolas" numa receita e a cebola guardada em kg: usa o peso médio de uma unidade
+  if (unit === 'un' && p.unit_kg > 0 && to && to[0] === base('kg')[0]) return (qty * p.unit_kg) / to[1];
   if (from && to && from[0] === to[0]) return (qty * from[1]) / to[1];
   const pkg = base(p.package_unit);
   if (from && pkg && from[0] === pkg[0] && p.package_size > 0) return (qty * from[1]) / (pkg[1] * p.package_size);
@@ -474,4 +476,114 @@ export function listToText(items, { title = 'Lista de compras' } = {}) {
     }
   }
   return lines.join('\n');
+}
+
+// ---------- Receita a partir de texto colado (site, WhatsApp, livro) ----------
+const UNIT_WORDS = [
+  [/^(kg|quilos?|kilos?)$/, 'kg'], [/^(g|gr|grs|gramas?)$/, 'g'], [/^(l|lt|litros?)$/, 'L'], [/^(ml|mililitros?)$/, 'ml'],
+  [/^(dl|decilitros?)$/, 'dl'], [/^(cl)$/, 'cl'],
+  [/^(colher(es)?|c\.?)$/, 'colher'], [/^(chávenas?|chavenas?|copos?)$/, 'chávena'], [/^(dentes?)$/, 'dente'],
+  [/^(latas?)$/, 'lata'], [/^(pacotes?|embalag(em|ens))$/, 'pacote'], [/^(fatias?)$/, 'fatia'], [/^(unidades?|un)$/, 'un'],
+  [/^(raminhos?|ramos?)$/, 'ramo'], [/^(pitadas?)$/, 'pitada'], [/^(frascos?)$/, 'frasco'], [/^(saquetas?|saquinhos?)$/, 'saqueta'],
+];
+const FRACTIONS = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 };
+const WORD_NUM = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, 'três': 3, quatro: 4, cinco: 5, seis: 6, meia: 0.5, meio: 0.5 };
+
+/** "200 g de arroz" → { qty: 200, unit: 'g', name: 'Arroz' }; "sal q.b." → { qty: 0, unit: '', name: 'Sal' } */
+export function parseIngredientLine(line) {
+  let s = String(line).replace(/^\s*\d+[.)]\s+/, '').replace(/^[\s\-–•*·▪◦●✓☐□]+/, '').trim();
+  s = s.replace(/[½¼¾⅓⅔]/g, (c) => ' ' + FRACTIONS[c] + ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  let qty = 0;
+  const mixed = s.match(/^(\d+)\s+(\d+)\s*\/\s*(\d+)\s*/); // "1 1/2"
+  const m = !mixed && s.match(/^(\d+(?:[.,]\d+)?)(?:\s*\/\s*(\d+))?(?:\s+(0?\.\d+))?\s*/);
+  if (mixed) {
+    qty = parseInt(mixed[1], 10) + parseInt(mixed[2], 10) / parseInt(mixed[3], 10);
+    s = s.slice(mixed[0].length);
+  } else if (m) {
+    qty = m[2] ? parseFloat(m[1]) / parseFloat(m[2]) : parseFloat(m[1].replace(',', '.'));
+    if (m[3]) qty += parseFloat(m[3]);
+    s = s.slice(m[0].length);
+  } else {
+    const w = s.split(' ')[0].toLowerCase();
+    if (WORD_NUM[w] !== undefined) { qty = WORD_NUM[w]; s = s.slice(w.length).trim(); }
+  }
+  let unit = '';
+  const first = (s.match(/^\S+/) || [''])[0];
+  for (const [re, u] of UNIT_WORDS) {
+    if (re.test(first.toLowerCase().replace(/\.$/, '')) || re.test(first.toLowerCase())) { unit = u; s = s.slice(first.length).trim(); break; }
+  }
+  if (unit === 'colher') {
+    const sp = s.match(/^(de\s+)?(sopa|sobremesa|chá|cha|café|cafe)\b/i);
+    if (sp) { unit = 'colher ' + sp[2].toLowerCase().replace(/^cha$/, 'chá').replace(/^cafe$/, 'café'); s = s.slice(sp[0].length).trim(); }
+  }
+  s = s.replace(/^(de|do|da|dos|das)\s+/i, '');
+  const qb = /\bq\.?\s?b\.?|a gosto|q\/b/i.test(s);
+  const name = s.replace(/\(.*?\)/g, '').replace(/,.*$/, '').replace(/\bq\.?\s?b\.?|a gosto|q\/b/gi, '').replace(/\s+/g, ' ').trim();
+  if (!name) return null;
+  return { qty: qb ? 0 : +qty.toFixed(3), unit, name: name[0].toUpperCase() + name.slice(1) };
+}
+
+/** Separa título, pessoas, ingredientes e preparação de uma receita colada. */
+export function parseRecipeText(text) {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.trim());
+  const ING = /^(ingredientes?|lista de ingredientes|vai precisar de)$/;
+  const PREP = /^(preparacao|modo de preparacao|confecao|confeccao|instrucoes|passos|como fazer|metodo)$/;
+  let name = '';
+  let servings = null;
+  const ingredients = [];
+  const prep = [];
+  let mode = 'head';
+  for (const l of lines) {
+    if (!l) continue;
+    const n = normalize(l);
+    const sv = n.match(/^(?:para|serve|doses?|porcoes|rende)\D{0,12}(\d+)/) || n.match(/^(\d+)\s*(?:pessoas|doses|porcoes)$/);
+    if (sv && mode !== 'prep' && l.length < 40) { servings = parseInt(sv[1], 10); continue; }
+    if (ING.test(n)) { mode = 'ing'; continue; }
+    if (PREP.test(n)) { mode = 'prep'; continue; }
+    if (mode === 'head') {
+      // Sem cabeçalho "Ingredientes": as linhas que começam por quantidade já são ingredientes
+      if (name && /^[\-•*·]?\s*(\d|½|¼|¾|um |uma |dois |duas |meia |meio )/i.test(l)) mode = 'ing';
+      else { if (!name) name = l.replace(/[#*_]/g, '').trim(); continue; }
+    }
+    if (mode === 'ing') {
+      if (l.length > 70 && /[.!]/.test(l) && !/^\d/.test(l)) { mode = 'prep'; prep.push(l); continue; } // parece um passo
+      const ing = parseIngredientLine(l);
+      if (ing) ingredients.push(ing);
+    } else prep.push(l.replace(/^\d+[.)]\s*/, ''));
+  }
+  return { name, servings, ingredients, instructions: prep.join('\n') };
+}
+
+// ---------- Tendência de preço ----------
+/** Compara o preço mais recente de cada loja com o anterior diferente (mesmo produto; ignora "mais barato da categoria"). */
+export function priceTrends(prices, productId) {
+  const by = new Map();
+  for (const x of prices) {
+    if (x.product_id !== productId || x.kind === 'cheapest') continue;
+    if (!by.has(x.store)) by.set(x.store, []);
+    by.get(x.store).push(x);
+  }
+  const out = new Map();
+  for (const [st, rows] of by) {
+    rows.sort((a, b) => (b.fetched_at || '').localeCompare(a.fetched_at || ''));
+    const cur = rows[0];
+    const prev = rows.find((r) => r.price !== cur.price && (r.fetched_at || '') < (cur.fetched_at || ''));
+    if (prev) out.set(st, { diff: +(cur.price - prev.price).toFixed(2), prev: prev.price, since: prev.fetched_at });
+  }
+  return out;
+}
+
+/** Produtos comprados pelo menos 2 vezes nos últimos 90 dias que não estão na lista. */
+export function frequentBuys(events, inList, { days = 90, limit = 8, now = Date.now() } = {}) {
+  const since = new Date(now - days * 86400e3).toISOString();
+  const count = new Map();
+  for (const e of events) {
+    if (e.type !== 'buy' || e.at < since || !e.product_name) continue;
+    const k = e.product_id || e.product_name;
+    const c = count.get(k) || { id: e.product_id, name: e.product_name, n: 0 };
+    c.n++;
+    count.set(k, c);
+  }
+  return [...count.values()].filter((c) => c.n >= 2 && !inList(c)).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'pt')).slice(0, limit);
 }

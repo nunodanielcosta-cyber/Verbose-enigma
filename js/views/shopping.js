@@ -1,7 +1,7 @@
 // Lista de compras: gerada a partir do stock (mín./máx.), do plano de refeições e de itens manuais.
 import { h, icon, sheet, field, toast, fmtQty, fmtMoney, empty, prefs, stepper } from '../ui.js';
 import { store } from '../store.js';
-import { shoppingList, STORES, storeOf, latestPrices, packsFor, bestMatch, groupOf, todayISO, addDays, listToText } from '../domain.js';
+import { shoppingList, STORES, storeOf, latestPrices, packsFor, bestMatch, groupOf, todayISO, addDays, listToText, frequentBuys } from '../domain.js';
 import { thumb, restock, openProduct } from './product.js';
 import { openCompare } from './prices.js';
 import { receiptFlow } from './receipt.js';
@@ -44,7 +44,8 @@ export default {
         addInput.value = '';
       },
     }, icon('plus', 18), addInput, h('datalist', { id: 'dl-shop' }));
-    root.append(head, addForm, body);
+    const freq = h('div', { class: 'chip-scroll' });
+    root.append(head, addForm, freq, body);
 
     function draw() {
       const items = currentList();
@@ -70,6 +71,17 @@ export default {
             h('option', { value: '' }, '🛒 Em que loja estás?'), STORES.map((s) => h('option', { value: s.id }, 'Estou no ' + s.label))),
           h('select', { 'aria-label': 'Agrupar', value: groupBy, onchange: (e) => { groupBy = e.target.value; prefs.set('shop.group', groupBy); draw(); } },
             h('option', { value: 'category' }, 'Por corredor'), h('option', { value: 'store' }, 'Pela loja mais barata'), h('option', { value: 'grp' }, 'Por tipo'))));
+
+      const inList = (c) => items.some((it) => (c.id && it.product?.id === c.id) || it.name.toLowerCase() === c.name.toLowerCase());
+      const fq = frequentBuys(store.all('events'), inList).filter((c) => c.id && store.get('products', c.id));
+      freq.replaceChildren(...(fq.length ? [h('span', { class: 'muted small', style: { alignSelf: 'center', whiteSpace: 'nowrap' } }, 'Costumas comprar:'),
+        ...fq.map((c) => h('button', {
+          class: 'fchip', onclick: () => {
+            const p = c.id && store.get('products', c.id);
+            store.insert('shopping_items', { name: p?.name || c.name, product_id: p?.id || null, qty: 1, unit: p?.unit || '' });
+            toast(`${c.name} adicionado à lista`);
+          },
+        }, '+ ' + c.name))] : []));
 
       if (!items.length) return body.replaceChildren(empty('🎉', 'Lista vazia', 'Está tudo acima do mínimo. Os produtos aparecem aqui sozinhos quando chegam ao mínimo.'));
 

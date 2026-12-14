@@ -5,6 +5,7 @@ import { GROUPS, normalize, expiryStatus, effectiveExpiry, isTracked } from '../
 import { productRow, openProductForm, warnDays } from './product.js';
 import { openFresh } from './fresh.js';
 import { receiptFlow } from './receipt.js';
+import { openCount } from './count.js';
 
 export default {
   id: 'stock',
@@ -20,7 +21,8 @@ export default {
       h('div', { class: 'searchbar' }, icon('search', 18), search),
       h('div', { class: 'toolbar' },
         h('button', { class: 'btn soft', onclick: () => openFresh() }, '🥕 Frutas e legumes'),
-        h('button', { class: 'btn soft', onclick: () => receiptFlow() }, icon('receipt', 18), 'Ler talão')),
+        h('button', { class: 'btn soft', onclick: () => receiptFlow() }, icon('receipt', 18), 'Ler talão'),
+        h('button', { class: 'btn soft', onclick: () => openCount() }, icon('check', 18), 'Contar stock')),
       chips, filters, list);
 
     function draw() {

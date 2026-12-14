@@ -157,3 +157,45 @@ test('listToText agrupa por corredor', () => {
   assert.ok(txt.indexOf('*Laticínios*') < txt.indexOf('*Outros*'));
   assert.match(txt, /☐ Leite — 6 L/);
 });
+
+import { parseIngredientLine, parseRecipeText, priceTrends, frequentBuys } from '../js/domain.js';
+
+test('parseIngredientLine: quantidades, unidades e q.b.', () => {
+  assert.deepEqual(parseIngredientLine('200 g de arroz'), { qty: 200, unit: 'g', name: 'Arroz' });
+  assert.deepEqual(parseIngredientLine('1 colher de sopa de azeite'), { qty: 1, unit: 'colher sopa', name: 'Azeite' });
+  assert.deepEqual(parseIngredientLine('sal q.b.'), { qty: 0, unit: '', name: 'Sal' });
+  assert.deepEqual(parseIngredientLine('½ chávena de leite'), { qty: 0.5, unit: 'chávena', name: 'Leite' });
+  assert.deepEqual(parseIngredientLine('1 1/2 chávenas de farinha'), { qty: 1.5, unit: 'chávena', name: 'Farinha' });
+  assert.deepEqual(parseIngredientLine('1 lata de grão (400g)'), { qty: 1, unit: 'lata', name: 'Grão' });
+  assert.deepEqual(parseIngredientLine('meia cebola'), { qty: 0.5, unit: '', name: 'Cebola' });
+});
+
+test('parseRecipeText: com e sem cabeçalhos', () => {
+  const r = parseRecipeText('Bacalhau à Brás\nPara 4 pessoas\n\nIngredientes:\n400 g de bacalhau\n6 ovos\nAzeite q.b.\n\nPreparação:\n1. Aloure a cebola.\n2. Junte o bacalhau.');
+  assert.equal(r.name, 'Bacalhau à Brás');
+  assert.equal(r.servings, 4);
+  assert.deepEqual(r.ingredients.map((i) => i.name), ['Bacalhau', 'Ovos', 'Azeite']);
+  assert.equal(r.instructions, 'Aloure a cebola.\nJunte o bacalhau.');
+  const s = parseRecipeText('Sopa\n2 batatas\n1 l de água\nCoza tudo durante 20 minutos e triture bem com a varinha mágica até ficar cremoso.');
+  assert.equal(s.ingredients.length, 2);
+  assert.match(s.instructions, /^Coza/);
+});
+
+test('priceTrends e frequentBuys', () => {
+  const t = priceTrends([
+    { product_id: 'a', store: 'continente', kind: 'same', price: 1.2, fetched_at: '2026-12-01' },
+    { product_id: 'a', store: 'continente', kind: 'same', price: 0.99, fetched_at: '2026-12-10' },
+    { product_id: 'a', store: 'auchan', kind: 'same', price: 1, fetched_at: '2026-12-10' },
+  ], 'a');
+  assert.deepEqual(t.get('continente').diff, -0.21);
+  assert.ok(!t.has('auchan'));
+  const now = Date.parse('2026-12-14T12:00:00Z');
+  const ev = (n, at) => ({ type: 'buy', product_id: n, product_name: n, at });
+  const f = frequentBuys([ev('Pão', '2026-12-01'), ev('Pão', '2026-12-08'), ev('Sal', '2026-12-01'), ev('Leite', '2026-12-02'), ev('Leite', '2026-12-09')], (c) => c.name === 'Leite', { now });
+  assert.deepEqual(f.map((x) => x.name), ['Pão']);
+});
+
+test('convertToProduct: unidades para kg com peso médio', () => {
+  assert.equal(convertToProduct(2, 'un', { unit: 'kg', unit_kg: 0.15 }), 0.3);
+  assert.equal(convertToProduct(2, 'un', { unit: 'kg' }), 2); // sem peso médio, fica como está
+});

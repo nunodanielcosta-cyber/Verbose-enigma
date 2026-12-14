@@ -1,7 +1,7 @@
 // Receitas e plano semanal de refeições.
 import { h, icon, sheet, field, toast, fmtQty, empty, confirmSheet, prefs, stepper } from '../ui.js';
 import { store } from '../store.js';
-import { recipeStatus, useFirst, MEALS, todayISO, addDays, convertToProduct, planNeeds, normalize, UNITS, suggestWeek } from '../domain.js';
+import { recipeStatus, useFirst, MEALS, todayISO, addDays, convertToProduct, planNeeds, normalize, UNITS, suggestWeek, parseRecipeText, bestMatch } from '../domain.js';
 import { warnDays } from './product.js';
 
 const DAY = new Intl.DateTimeFormat('pt-PT', { weekday: 'short', day: 'numeric' });
@@ -232,6 +232,20 @@ export function openRecipeForm(r = null) {
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remover', onclick: () => { ings.splice(i, 1); drawIngs(); } }, icon('x', 16)));
     }));
     drawIngs();
+    const pasteBtn = h('button', {
+      type: 'button', class: 'btn soft block', onclick: () => pasteRecipe((rec) => {
+        if (rec.name && !name.value.trim()) name.value = rec.name;
+        if (rec.servings) servings.value = rec.servings;
+        if (rec.instructions) instr.value = rec.instructions;
+        const linked = rec.ingredients.map((i) => {
+          const p = products.find((x) => normalize(x.name) === normalize(i.name)) || bestMatch(i.name, products, 0.75)?.product;
+          return { ...i, product_id: p?.id || null, unit: i.unit || (p && i.qty && ['kg', 'g', 'L', 'ml'].includes(p.unit) ? 'un' : p?.unit || '') };
+        });
+        ings.splice(0, ings.length, ...ings.filter((i) => (i.name || '').trim()), ...linked);
+        drawIngs();
+        toast(`${linked.length} ingredientes importados (${linked.filter((i) => i.product_id).length} ligados ao stock) — confirma e guarda`, { ms: 5000 });
+      }),
+    }, '📋 Colar receita (de um site, WhatsApp…)');
     return h('form', {
       class: 'stack', onsubmit: (e) => {
         e.preventDefault();
@@ -245,6 +259,7 @@ export function openRecipeForm(r = null) {
         toast(r ? 'Receita atualizada' : 'Receita criada');
       },
     },
+    !r && pasteBtn,
     field('Nome', name),
     h('div', { class: 'grid2' }, field('Pessoas', servings), field('Etiquetas', tags)),
     h('div', { class: 'section-title' }, 'Ingredientes', h('span', { class: 'muted small' }, '🔗 = ligado ao stock')),
@@ -257,5 +272,25 @@ export function openRecipeForm(r = null) {
       r && h('button', { type: 'button', class: 'btn ghost danger', onclick: async () => { if (await confirmSheet(`Apagar a receita ${r.name}?`, { ok: 'Apagar', danger: true })) { store.remove('recipes', r.id); close(); } } }, icon('trash', 18), 'Apagar'),
       h('span', { class: 'grow' }),
       h('button', { class: 'btn primary' }, icon('check', 18), 'Guardar')));
+  });
+}
+
+/** Painel para colar o texto de uma receita; devolve o resultado já separado. */
+function pasteRecipe(done) {
+  sheet('Colar receita', (close) => {
+    const ta = h('textarea', { rows: 12, placeholder: 'Bacalhau à Brás\nPara 4 pessoas\n\nIngredientes\n400 g de bacalhau\n6 ovos\n…\n\nPreparação\n…' });
+    setTimeout(() => ta.focus(), 50);
+    return h('div', { class: 'stack' },
+      h('p', { class: 'muted small' }, 'Copia a receita inteira (título, ingredientes e preparação) e cola aqui. A app separa as quantidades e liga os ingredientes ao stock.'),
+      ta,
+      navigator.clipboard?.readText && h('button', { type: 'button', class: 'btn ghost', onclick: async () => { try { ta.value = await navigator.clipboard.readText(); } catch { toast('Cola com o dedo (manter premido → Colar)'); } } }, icon('copy', 18), 'Colar da área de transferência'),
+      h('button', {
+        type: 'button', class: 'btn primary block', onclick: () => {
+          const rec = parseRecipeText(ta.value);
+          if (!rec.ingredients.length) return toast('Não encontrei ingredientes — confirma que cada ingrediente está numa linha', { type: 'error', ms: 5000 });
+          close();
+          done(rec);
+        },
+      }, 'Importar'));
   });
 }

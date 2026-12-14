@@ -214,7 +214,7 @@ img { max-width: 100%; }
 .quick { display: flex; flex-wrap: wrap; gap: 6px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .actions .btn { flex: 1 1 auto; }
-.toolbar { display: flex; gap: 8px; margin: 12px 0 8px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }
 .toolbar .btn { flex: 1; white-space: nowrap; padding: 0 10px; }
 
 /* ---------- Formulários ---------- */
@@ -576,3 +576,13 @@ dialog.sheet::backdrop { background: rgb(5 15 10 / .45); backdrop-filter: blur(2
 .budget .bar i { background:var(--primary); }
 .budget.over .bar i { background:var(--danger); }
 .seg.small button { padding:6px 10px; font-size:.85rem; }
+/* ---------- Contar o stock ---------- */
+.pick-list { display: grid; gap: 8px; }
+.count-progress { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.count-progress i { display: block; height: 100%; background: var(--primary); transition: width .25s; }
+.count-card { display: grid; justify-items: center; gap: 6px; padding: 12px 0; text-align: center; }
+.count-card .thumb { font-size: 48px; }
+.count-name { font-size: 1.35rem; font-weight: 700; }
+.count-qty { display: flex; justify-content: center; }
+.count-qty .stepper { transform: scale(1.25); margin: 10px 0; }
+.pick-list .pick { background: var(--surface-2); border-radius: var(--radius-sm); padding: 14px; }

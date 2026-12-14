@@ -4,7 +4,7 @@ import { store } from '../store.js';
 import { emojiOfProduce } from '../produce.js';
 import {
   GROUPS, UNITS, STORES, groupOf, storeOf, expiryStatus, effectiveExpiry, todayISO, addDays,
-  packageBase, suggestMinMax, isTracked, productEmoji,
+  packageBase, suggestMinMax, isTracked, productEmoji, priceTrends,
 } from '../domain.js';
 
 export const warnDays = () => prefs.get('warnDays', 5);
@@ -63,6 +63,12 @@ export function openProduct(id) {
       if (!latest.has(k) || x.fetched_at > latest.get(k).fetched_at) latest.set(k, x);
     }
     const prices = [...latest.values()].sort((a, b) => a.price - b.price);
+    const trends = priceTrends(store.all('prices'), p.id);
+    const trendChip = (pr) => {
+      const t = pr.kind !== 'cheapest' && trends.get(pr.store);
+      if (!t) return null;
+      return h('span', { class: 'chip ' + (t.diff < 0 ? 'ok' : 'warn'), title: `antes ${fmtMoney(t.prev)}` }, (t.diff < 0 ? '↓ ' : '↑ ') + fmtMoney(Math.abs(t.diff)));
+    };
     const sug = suggestMinMax(store.all('events'), p.id);
     const history = store.all('events').filter((e) => e.product_id === p.id).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6);
 
@@ -94,7 +100,7 @@ export function openProduct(id) {
       h('div', { class: 'section-title' }, 'Preços', h('button', { class: 'link', onclick: () => priceEntry(p, refresh) }, '+ Registar preço')),
       prices.length ? h('div', { class: 'card list' }, prices.map((pr) => h('div', { class: 'price-row' },
         h('span', { class: 'store-dot', style: { background: storeOf(pr.store).color } }),
-        h('div', { class: 'grow' }, h('div', {}, storeOf(pr.store).label, pr.kind === 'cheapest' && h('span', { class: 'chip info' }, 'mais barato da categoria')),
+        h('div', { class: 'grow' }, h('div', {}, storeOf(pr.store).label, pr.kind === 'cheapest' && h('span', { class: 'chip info' }, 'mais barato da categoria'), trendChip(pr)),
           h('div', { class: 'muted small' }, pr.name || '', pr.unit_price ? ` · ${fmtMoney(pr.unit_price)}${(pr.unit_label || '').replace(/^€/, '')}` : '')),
         pr.url ? h('a', { href: pr.url, target: '_blank', rel: 'noopener', class: 'price' }, fmtMoney(pr.price)) : h('span', { class: 'price' }, fmtMoney(pr.price)))))
         : h('p', { class: 'muted small' }, 'Ainda sem preços. Usa “Comparar preços” na lista de compras ou regista à mão.'),
