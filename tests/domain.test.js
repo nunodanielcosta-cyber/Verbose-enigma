@@ -199,3 +199,15 @@ test('convertToProduct: unidades para kg com peso médio', () => {
   assert.equal(convertToProduct(2, 'un', { unit: 'kg', unit_kg: 0.15 }), 0.3);
   assert.equal(convertToProduct(2, 'un', { unit: 'kg' }), 2); // sem peso médio, fica como está
 });
+
+import { linkIngredient } from '../js/domain.js';
+test('linkIngredient liga descrições ao produto base', () => {
+  const ps = [{ id: 1, name: 'Cebola' }, { id: 2, name: 'Azeite' }, { id: 3, name: 'Batata' }, { id: 4, name: 'Bacalhau' }, { id: 5, name: 'Bacalhau desfiado' }, { id: 6, name: 'Limões' }];
+  assert.equal(linkIngredient('Cebola grande', ps)?.id, 1);
+  assert.equal(linkIngredient('Azeite virgem extra Pingo Doce', ps)?.id, 2);
+  assert.equal(linkIngredient('Batatas', ps)?.id, 3);
+  assert.equal(linkIngredient('Lombos de bacalhau demolhado', ps)?.id, 4);
+  assert.equal(linkIngredient('Bacalhau desfiado', ps)?.id, 5);
+  assert.equal(linkIngredient('Sumo de limão', ps)?.id, 6);
+  assert.equal(linkIngredient('Pickles', ps), null);
+});

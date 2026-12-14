@@ -7,6 +7,7 @@ import { startNotifications } from './notify.js';
 import { openScanner } from './scanner.js';
 import { listen, voiceSupported } from './voice.js';
 import { currentList } from './views/shopping.js';
+import { openRecipeForm, firstUrl } from './views/recipes.js';
 import home from './views/home.js';
 import stock from './views/stock.js';
 import shopping from './views/shopping.js';
@@ -33,8 +34,13 @@ async function start() {
       h('button', { class: 'link small', onclick: () => { localStorage.removeItem('despensa.pref.supabase'); location.reload(); } }, 'Mudar de base de dados'))));
     return;
   }
+  // Partilhado de outra app (Android: Partilhar → Despensa): importa a receita do link.
+  const qs = new URLSearchParams(location.search);
+  const shared = firstUrl(qs.get('url')) || firstUrl(qs.get('text')) || firstUrl(qs.get('title'));
+  if (shared) history.replaceState(null, '', location.pathname + '#/recipes');
   shell();
   route();
+  if (shared) openRecipeForm(null, { importUrl: shared });
   window.addEventListener('hashchange', route);
   store.on(({ tables, remote }) => {
     if (remote?.row && remote.table === 'events') {

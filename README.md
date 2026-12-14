@@ -17,7 +17,7 @@ Sem build e sem frameworks: HTML, CSS e JavaScript simples. Os dados ficam no [S
 | **Contar stock** | Inventário rápido por local (despensa, frigorífico…): um produto de cada vez, só se muda o que estiver diferente. |
 | **Validade** | Escolha rápida (+1 semana, +1 mês…), leitura da data com a câmara (OCR) e leitura automática quando o código é GS1 DataMatrix com validade. |
 | **Preços** | Edge Function que procura cada produto no **Continente, Pingo Doce e Auchan**: o **mesmo produto** e o **mais barato da categoria** (por kg/L). Mostra o total por loja e a melhor combinação. Na ficha do produto, ↓/↑ indica se o preço desceu ou subiu. Lidl e Mercadona não têm loja online em Portugal: preços manuais ou pelo talão. |
-| **Receitas e plano** | Receitas com ingredientes ligados ao stock, plano semanal (almoço/jantar), "Cozinhei" desconta o stock, sugestões para **usar primeiro** o que está a expirar. **Sugerir a semana** preenche as refeições vazias (primeiro o que expira, depois o que já se pode fazer, sem repetir). **Colar receita**: cola o texto de um site ou do WhatsApp e a app separa quantidades e liga os ingredientes ao stock. |
+| **Receitas e plano** | Receitas com ingredientes ligados ao stock, plano semanal (almoço/jantar), "Cozinhei" desconta o stock, sugestões para **usar primeiro** o que está a expirar. **Sugerir a semana** preenche as refeições vazias (primeiro o que expira, depois o que já se pode fazer, sem repetir). **Importar receita**: cola o link de um site de receitas (Pingo Doce, Continente, Teleculinária, 24Kitchen, Bimby…) ou o texto; no Android também dá para *Partilhar → Despensa* a partir do browser. A app separa quantidades e liga os ingredientes ao stock. |
 | **Família** | Cada pessoa entra com email e palavra-passe (ou link por email); código de convite; histórico de quem fez o quê; alterações aparecem na hora em todos os telemóveis. |
 | **Extras** | Comandos de voz ("gastei dois iogurtes", "falta lixívia"), leitura de talões, notificações, gastos por mês e por tipo, desperdício, sugestão de mínimo/máximo pelo consumo, **orçamento mensal**, **congelar** (validade +3 meses), tema claro/escuro, instala-se como app. |
 | **Sem rede** | Abre com a última cópia guardada no telemóvel e guarda as alterações (ex.: riscar a lista no supermercado sem sinal); envia tudo pela ordem quando a rede voltar. |
@@ -62,6 +62,10 @@ apaga o código de exemplo e cola o conteúdo de [`supabase/precos-um-ficheiro.t
 npx supabase login
 npx supabase functions deploy precos --project-ref <REF do projeto>
 ```
+
+### 4b. Importar receitas de sites
+
+Publica também a função `supabase/functions/receita` (`npx supabase functions deploy receita`). Lê os dados schema.org/Recipe que a maioria dos sites de receitas inclui.
 
 ### 5. Convidar a família
 Na app: **Mais → Família → Convidar**. Cada pessoa abre o link, entra com o seu email e escolhe

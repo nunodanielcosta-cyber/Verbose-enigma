@@ -483,7 +483,7 @@ const UNIT_WORDS = [
   [/^(kg|quilos?|kilos?)$/, 'kg'], [/^(g|gr|grs|gramas?)$/, 'g'], [/^(l|lt|litros?)$/, 'L'], [/^(ml|mililitros?)$/, 'ml'],
   [/^(dl|decilitros?)$/, 'dl'], [/^(cl)$/, 'cl'],
   [/^(colher(es)?|c\.?)$/, 'colher'], [/^(chávenas?|chavenas?|copos?)$/, 'chávena'], [/^(dentes?)$/, 'dente'],
-  [/^(latas?)$/, 'lata'], [/^(pacotes?|embalag(em|ens))$/, 'pacote'], [/^(fatias?)$/, 'fatia'], [/^(unidades?|un)$/, 'un'],
+  [/^(latas?)$/, 'lata'], [/^(pacotes?|embalag(em|ens))$/, 'pacote'], [/^(fatias?)$/, 'fatia'], [/^(unidades?|unid|un|uni)$/, 'un'], [/^(folhas?)$/, 'folha'], [/^(molhos?)$/, 'molho'],
   [/^(raminhos?|ramos?)$/, 'ramo'], [/^(pitadas?)$/, 'pitada'], [/^(frascos?)$/, 'frasco'], [/^(saquetas?|saquinhos?)$/, 'saqueta'],
 ];
 const FRACTIONS = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 };
@@ -586,4 +586,23 @@ export function frequentBuys(events, inList, { days = 90, limit = 8, now = Date.
     count.set(k, c);
   }
   return [...count.values()].filter((c) => c.n >= 2 && !inList(c)).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'pt')).slice(0, limit);
+}
+
+/** Liga um ingrediente ("Cebola grande", "Azeite virgem extra") ao produto do stock ("Cebola", "Azeite"). */
+export function linkIngredient(name, products) {
+  const sing = (w) => w.replace(/(oes|aes)$/, 'ao').replace(/(?<=[aeiou])s$/, '').replace(/res$/, 'r');
+  const words = (s) => normalize(s).split(' ').filter((w) => w.length > 1 && !['de', 'do', 'da', 'dos', 'das', 'e', 'com', 'em'].includes(w)).map(sing);
+  const iw = words(name);
+  const key = iw.join(' ');
+  let best = null;
+  for (const p of products) {
+    const pw = words(p.name);
+    if (!pw.length) continue;
+    const pk = pw.join(' ');
+    let score = 0;
+    if (pk === key) score = 100;
+    else if ((' ' + key + ' ').includes(' ' + pk + ' ')) score = 50 + pk.length + (key.startsWith(pk) ? 10 : 0);
+    if (score && (!best || score > best.score)) best = { product: p, score };
+  }
+  return best?.product || bestMatch(name, products, 0.75)?.product || null;
 }

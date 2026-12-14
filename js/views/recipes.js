@@ -1,7 +1,7 @@
 // Receitas e plano semanal de refeições.
 import { h, icon, sheet, field, toast, fmtQty, empty, confirmSheet, prefs, stepper } from '../ui.js';
 import { store } from '../store.js';
-import { recipeStatus, useFirst, MEALS, todayISO, addDays, convertToProduct, planNeeds, normalize, UNITS, suggestWeek, parseRecipeText, bestMatch } from '../domain.js';
+import { recipeStatus, useFirst, MEALS, todayISO, addDays, convertToProduct, planNeeds, normalize, UNITS, suggestWeek, parseRecipeText, parseIngredientLine, linkIngredient } from '../domain.js';
 import { warnDays } from './product.js';
 
 const DAY = new Intl.DateTimeFormat('pt-PT', { weekday: 'short', day: 'numeric' });
@@ -110,11 +110,13 @@ function mondayOf(iso) {
 function recipeCard(r, st) {
   const label = st.missing ? `Faltam ${st.missing}` : st.unknown === st.rows.length && st.rows.length ? 'Ingredientes por ligar' : 'Tens tudo';
   return h('div', { class: 'recipe-card', onclick: () => openRecipe(r.id) },
-    h('div', { class: 'recipe-emoji' }, emojiFor(r)),
+    r.image_url ? h('div', { class: 'recipe-emoji photo' }, h('img', { src: r.image_url, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(emojiFor(r)) })) : h('div', { class: 'recipe-emoji' }, emojiFor(r)),
     h('div', { class: 'strong' }, r.name),
     h('div', { class: 'muted small' }, `${r.servings} pessoas · ${(r.ingredients || []).length} ingredientes`),
     h('div', { class: 'chips' }, h('span', { class: 'chip ' + (st.missing ? 'warn' : 'ok') }, label), (r.tags || []).slice(0, 2).map((t) => h('span', { class: 'chip' }, t))));
 }
+
+const source = (r) => (r.instructions || '').match(/Fonte: (https?:\/\/\S+)\s*$/)?.[1] || null;
 
 function emojiFor(r) {
   const t = normalize(r.name + ' ' + (r.tags || []).join(' '));
@@ -134,13 +136,15 @@ export function openRecipe(id, planEntry = null) {
       const st = recipeStatus(r, store.all('products'), servings);
       const factor = servings / (r.servings || 1);
       box.replaceChildren(...[
+        r.image_url && h('img', { class: 'recipe-hero', src: r.image_url, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }),
         h('div', { class: 'row between' }, h('span', { class: 'muted' }, 'Pessoas'), stepper(servings, (v) => { servings = Math.max(1, v); draw(); }, { min: 1 })),
         h('div', { class: 'card list' }, st.rows.map(({ ing, product, need, ok }) => h('div', { class: 'ing' },
           h('span', { class: 'ing-dot ' + (ok === null ? 'unk' : ok ? 'ok' : 'no') }, ok ? icon('check', 14) : ok === false ? icon('x', 14) : '?'),
           h('div', { class: 'grow' }, h('div', {}, ing.name || product?.name),
             h('div', { class: 'muted small' }, product ? `Em casa: ${fmtQty(product.qty)} ${product.unit}${ok === false ? ` · precisas ${fmtQty(+need.toFixed(2))}` : ''}` : 'Não ligado a nenhum produto do stock')),
-          h('span', { class: 'strong' }, `${fmtQty(+((Number(ing.qty) || 0) * factor).toFixed(2))} ${ing.unit || ''}`)))),
-        r.instructions && h('div', { class: 'card pad' }, h('div', { class: 'section-title' }, 'Preparação'), h('p', { class: 'pre' }, r.instructions)),
+          h('span', { class: 'strong' }, Number(ing.qty) ? `${fmtQty(+(Number(ing.qty) * factor).toFixed(2))} ${ing.unit || ''}` : 'q.b.')))),
+        r.instructions && h('div', { class: 'card pad' }, h('div', { class: 'section-title' }, 'Preparação'), h('p', { class: 'pre' }, r.instructions.replace(/\n*Fonte: \S+\s*$/, '')),
+          source(r) && h('a', { class: 'link small', href: source(r), target: '_blank', rel: 'noopener' }, 'Ver no site ↗')),
         h('div', { class: 'actions' },
           !planEntry && h('button', { class: 'btn soft', onclick: () => { close(); pickDay(r, servings); } }, icon('calendar', 18), 'Planear'),
           st.missing > 0 && h('button', { class: 'btn soft', onclick: () => { addMissing(st); } }, icon('cart', 18), 'Faltas para a lista'),
@@ -204,8 +208,9 @@ function pickRecipe(day, meal) {
 }
 
 // ---------- Formulário ----------
-export function openRecipeForm(r = null) {
+export function openRecipeForm(r = null, { importUrl = null } = {}) {
   const products = store.all('products').sort((a, b) => a.name.localeCompare(b.name, 'pt'));
+  let image = r?.image_url || null;
   const ings = (r?.ingredients || []).map((i) => ({ ...i }));
   if (!ings.length) ings.push({ name: '', qty: '', unit: '', product_id: null });
   sheet(r ? 'Editar receita' : 'Nova receita', (close) => {
@@ -232,24 +237,36 @@ export function openRecipeForm(r = null) {
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remover', onclick: () => { ings.splice(i, 1); drawIngs(); } }, icon('x', 16)));
     }));
     drawIngs();
-    const pasteBtn = h('button', {
-      type: 'button', class: 'btn soft block', onclick: () => pasteRecipe((rec) => {
-        if (rec.name && !name.value.trim()) name.value = rec.name;
-        if (rec.servings) servings.value = rec.servings;
-        if (rec.instructions) instr.value = rec.instructions;
-        const linked = rec.ingredients.map((i) => {
-          const p = products.find((x) => normalize(x.name) === normalize(i.name)) || bestMatch(i.name, products, 0.75)?.product;
-          return { ...i, product_id: p?.id || null, unit: i.unit || (p && i.qty && ['kg', 'g', 'L', 'ml'].includes(p.unit) ? 'un' : p?.unit || '') };
-        });
-        ings.splice(0, ings.length, ...ings.filter((i) => (i.name || '').trim()), ...linked);
-        drawIngs();
-        toast(`${linked.length} ingredientes importados (${linked.filter((i) => i.product_id).length} ligados ao stock) — confirma e guarda`, { ms: 5000 });
-      }),
-    }, '📋 Colar receita (de um site, WhatsApp…)');
-    return h('form', {
+    const applyRec = (rec) => {
+      if (rec.name && !name.value.trim()) name.value = rec.name;
+      if (rec.servings) servings.value = rec.servings;
+      if (rec.instructions) instr.value = rec.instructions;
+      if (rec.tags?.length && !tags.value.trim()) tags.value = rec.tags.join(', ');
+      if (rec.image) image = rec.image;
+      const linked = rec.ingredients.map((i) => {
+        const p = linkIngredient(i.name, products);
+        return { ...i, product_id: p?.id || null, unit: i.unit || (p && i.qty && ['kg', 'g', 'L', 'ml'].includes(p.unit) ? 'un' : p?.unit || '') };
+      });
+      ings.splice(0, ings.length, ...ings.filter((i) => (i.name || '').trim()), ...linked);
+      drawIngs();
+      toast(`${linked.length} ingredientes importados (${linked.filter((i) => i.product_id).length} ligados ao stock) — confirma e guarda`, { ms: 5000 });
+    };
+    const fromUrl = async (url) => {
+      const t = h('div', { class: 'loading' }, h('div', { class: 'spinner' }), 'A ler a receita do site…');
+      formEl.prepend(t);
+      try {
+        applyRec(await fetchRecipe(url));
+      } catch (e) {
+        toast(e.message || String(e), { type: 'error', ms: 7000 });
+      } finally { t.remove(); }
+    };
+    const pasteBtn = h('button', { type: 'button', class: 'btn soft block', onclick: () => pasteRecipe(applyRec, fromUrl) }, '📋 Importar de um site ou colar texto');
+    if (importUrl) setTimeout(() => fromUrl(importUrl), 0);
+    const formEl = h('form', {
       class: 'stack', onsubmit: (e) => {
         e.preventDefault();
         const row = {
+          image_url: image,
           name: name.value.trim(), servings: Math.max(1, parseInt(servings.value, 10) || 1),
           tags: tags.value.split(',').map((t) => t.trim()).filter(Boolean), instructions: instr.value.trim() || null,
           ingredients: ings.filter((i) => (i.name || '').trim()).map((i) => ({ product_id: i.product_id || null, name: i.name.trim(), qty: parseFloat(String(i.qty).replace(',', '.')) || 0, unit: (i.unit || '').trim() })),
@@ -272,25 +289,59 @@ export function openRecipeForm(r = null) {
       r && h('button', { type: 'button', class: 'btn ghost danger', onclick: async () => { if (await confirmSheet(`Apagar a receita ${r.name}?`, { ok: 'Apagar', danger: true })) { store.remove('recipes', r.id); close(); } } }, icon('trash', 18), 'Apagar'),
       h('span', { class: 'grow' }),
       h('button', { class: 'btn primary' }, icon('check', 18), 'Guardar')));
+    return formEl;
   });
 }
 
-/** Painel para colar o texto de uma receita; devolve o resultado já separado. */
-function pasteRecipe(done) {
-  sheet('Colar receita', (close) => {
-    const ta = h('textarea', { rows: 12, placeholder: 'Bacalhau à Brás\nPara 4 pessoas\n\nIngredientes\n400 g de bacalhau\n6 ovos\n…\n\nPreparação\n…' });
-    setTimeout(() => ta.focus(), 50);
+/** Pede a receita de um site à função "receita" no servidor (os browsers não deixam ler outros sites diretamente). */
+export async function fetchRecipe(url) {
+  if (store.ctx.mode !== 'supabase') throw new Error('Importar de sites precisa da base de dados da família (no modo demonstração usa “colar texto”).');
+  const res = await store.invoke('receita', { url });
+  if (res?.error) throw new Error(res.error);
+  const steps = res.instructions || [];
+  return {
+    name: res.name, servings: res.servings, image: res.image, tags: res.tags || [],
+    ingredients: (res.ingredients || []).map(parseIngredientLine).filter(Boolean),
+    instructions: [...steps.map((t, i) => (steps.length > 1 && !t.endsWith(':') ? `${i + 1}. ${t}` : t)), '', 'Fonte: ' + (res.source || url)].join('\n').trim(),
+  };
+}
+
+/** Painel para importar de um link ou colar o texto de uma receita. */
+function pasteRecipe(done, fromUrl) {
+  sheet('Importar receita', (close) => {
+    const link = h('input', { type: 'url', inputmode: 'url', placeholder: 'https://www.pingodoce.pt/receitas/…' });
+    const ta = h('textarea', { rows: 9, placeholder: 'Bacalhau à Brás\nPara 4 pessoas\n\nIngredientes\n400 g de bacalhau\n6 ovos\n…\n\nPreparação\n…' });
     return h('div', { class: 'stack' },
-      h('p', { class: 'muted small' }, 'Copia a receita inteira (título, ingredientes e preparação) e cola aqui. A app separa as quantidades e liga os ingredientes ao stock.'),
+      h('form', {
+        class: 'stack', onsubmit: (e) => {
+          e.preventDefault();
+          const url = firstUrl(link.value);
+          if (!url) return toast('Cola o link da página da receita', { type: 'error' });
+          close();
+          fromUrl(url);
+        },
+      },
+      field('Link da receita', link, 'Funciona com a maioria dos sites de receitas: Pingo Doce, Continente, Teleculinária, 24Kitchen, Bimby, Mundo das Receitas…'),
+      h('div', { class: 'row-end' },
+        navigator.clipboard?.readText && h('button', { type: 'button', class: 'btn ghost', onclick: async () => { try { link.value = firstUrl(await navigator.clipboard.readText()) || ''; } catch { toast('Cola com o dedo (manter premido → Colar)'); } } }, icon('copy', 18), 'Colar link'),
+        h('button', { class: 'btn primary' }, icon('download', 18), 'Importar do site'))),
+      h('div', { class: 'divider' }, 'ou colar o texto da receita'),
       ta,
-      navigator.clipboard?.readText && h('button', { type: 'button', class: 'btn ghost', onclick: async () => { try { ta.value = await navigator.clipboard.readText(); } catch { toast('Cola com o dedo (manter premido → Colar)'); } } }, icon('copy', 18), 'Colar da área de transferência'),
       h('button', {
-        type: 'button', class: 'btn primary block', onclick: () => {
+        type: 'button', class: 'btn soft block', onclick: () => {
+          const url = /^\s*https?:\/\/\S+\s*$/.test(ta.value) && firstUrl(ta.value);
+          if (url) { close(); return fromUrl(url); } // colaram um link na caixa de texto
           const rec = parseRecipeText(ta.value);
           if (!rec.ingredients.length) return toast('Não encontrei ingredientes — confirma que cada ingrediente está numa linha', { type: 'error', ms: 5000 });
           close();
           done(rec);
         },
-      }, 'Importar'));
+      }, 'Importar texto'));
   });
+}
+
+/** Primeiro link num texto ("Olha esta receita! https://…"). */
+export function firstUrl(text) {
+  const m = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
+  return m ? m[0].replace(/[).,;!?]+$/, '') : null;
 }

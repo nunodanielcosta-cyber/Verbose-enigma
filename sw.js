@@ -1,6 +1,6 @@
 // Service worker: permite abrir a app sem rede e mostrar notificações.
 // "Network first": usa sempre a versão mais recente quando há rede, por isso não é preciso mexer aqui ao atualizar.
-const CACHE = 'despensa-v5';
+const CACHE = 'despensa-v6';
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icon.svg',
   'js/main.js', 'js/ui.js', 'js/store.js', 'js/domain.js', 'js/auth.js', 'js/config.js', 'js/demo-data.js',

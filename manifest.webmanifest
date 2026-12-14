@@ -10,10 +10,34 @@
   "background_color": "#f3f6f4",
   "theme_color": "#0f9f6e",
   "icons": [
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Lista de compras", "url": "./#/shopping" },
-    { "name": "Stock", "url": "./#/stock" }
-  ]
+    {
+      "name": "Lista de compras",
+      "url": "./#/shopping"
+    },
+    {
+      "name": "Stock",
+      "url": "./#/stock"
+    },
+    {
+      "name": "Receitas",
+      "url": "./#/recipes"
+    }
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  }
 }
